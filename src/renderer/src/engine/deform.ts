@@ -20,7 +20,7 @@ export interface Mesh {
 export function buildMesh(layer: MbLayer): Mesh {
   const { w, h, x, y } = layer.rect
   // strand-level hair physics needs a finer grid so neighbouring strands can move apart
-  const cell = layer.physics && layer.physics.chains.some((c) => c.width) ? 12 : 22
+  const cell = layer.physics && layer.physics.chains.some((c) => c.width) ? 16 : 22
   const cols = clamp(Math.round(w / cell), 3, 80)
   const rows = clamp(Math.round(h / cell), 3, 80)
   const n = (cols + 1) * (rows + 1)

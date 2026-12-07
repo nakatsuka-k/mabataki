@@ -94,7 +94,7 @@ function KeyCard({ p }: { p: (typeof PROVIDERS)[number] }) {
         )}
       </div>
       {msg && (
-        <p style={{ color: msg.ok ? 'var(--ok)' : '#ffb3b8' }}>
+        <p style={{ color: msg.ok ? 'var(--ok)' : 'var(--live)' }}>
           {msg.ok ? '✓ ' : ''}
           {msg.text}
         </p>

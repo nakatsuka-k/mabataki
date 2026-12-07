@@ -110,10 +110,10 @@ export default function Home() {
           <h1 className="home-title">
             一枚絵が、
             <br />
-            <em>まばたき</em>する。
+            まばたきする。
           </h1>
           <p className="home-sub">
-            立ち絵を1枚入れるだけで、髪・顔・目・口をAIが切り分けてリグを組みます。カメラに合わせて首をふり、しゃべれば口が動いて、ぴょんと跳ねる。そのまま配信に出せます。
+            立ち絵を1枚入れると、髪・顔・目・口をパーツに分けて動かせるようにします。カメラに合わせて首をふり、しゃべれば口が動く。そのまま配信に出せます。
           </p>
           <div
             className={`dropzone ${over ? 'over' : ''}`}
@@ -140,22 +140,22 @@ export default function Home() {
             </div>
             <div className="dz-inner">
               <Icon name="image" size={28} stroke={1.4} />
-              <strong>立ち絵をここにドロップ</strong>
-              <span>PNG / JPG / WebP　・　正面向き・顔がはっきり見える絵がおすすめ</span>
+              <strong>立ち絵をここにドロップ、またはクリックして選ぶ</strong>
+              <span>PNG、JPG、WebP。正面向きで顔がはっきり見える絵がきれいに仕上がります。</span>
             </div>
           </div>
           <div className="steps-inline">
             <span>
-              <b>01</b>背景を抜く
+              <b>1</b>絵を読む
             </span>
             <span>
-              <b>02</b>パーツに分ける
+              <b>2</b>パーツを描かせる
             </span>
             <span>
-              <b>03</b>リグを組む
+              <b>3</b>動きをつける
             </span>
             <span>
-              <b>04</b>配信に出す
+              <b>4</b>配信に出す
             </span>
           </div>
         </section>
@@ -169,9 +169,14 @@ export default function Home() {
           <div className="model-list">
             {models.length === 0 && (
               <div className="empty">
-                まだモデルがありません。
+                まだモデルがありません。左に立ち絵をドロップしてください。
                 <br />
-                左に立ち絵をドロップするか、「サンプルを開く」でキー無しのまま動きを試せます。
+                AIキーが無くても、サンプルの子で動きを試せます。
+                <div style={{ marginTop: 14 }}>
+                  <button className="btn primary nodrag" onClick={sample}>
+                    サンプルを開く
+                  </button>
+                </div>
               </div>
             )}
             {models.map((m) => (

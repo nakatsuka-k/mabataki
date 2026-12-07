@@ -607,7 +607,9 @@ export async function buildFromParts(input: PartsInput, progress: Progress = () 
 
   let seq = 0
   const make = (name: string, role: MbLayer['role'], src: Img, depth: number, extra: Partial<MbLayer> = {}): BuiltLayer | null => {
-    const a = new Uint8Array(n).fill(255)
+    // crop to the part's own pixels (a full-canvas texture per part costs download, GPU memory and deform time)
+    const a = new Uint8Array(n)
+    for (let i = 0; i < n; i++) a[i] = src.data[i * 4 + 3] > 3 ? 255 : 0
     const cut = cutout(src, a)
     if (!cut) return null
     return { meta: { id: `${role}-${seq++}`, name, role, group: role === 'body' ? 'body' : 'head', rect: cut.rect, depth, visible: true, opacity: 1, ...extra }, img: cut.img }

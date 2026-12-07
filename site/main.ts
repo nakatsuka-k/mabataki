@@ -47,8 +47,7 @@ async function hero(model: MbModel) {
   // a little speech now and then, so the lip sync is visible without a microphone
   let talkUntil = 0
   let nextTalk = performance.now() + 2500
-  const readout = Object.fromEntries($$('[data-r]').map((el) => [el.dataset.r!, el]))
-  player.onFrame = (pose) => {
+  player.onFrame = () => {
     const now = performance.now()
     if (now > nextTalk) {
       talkUntil = now + 1400 + Math.random() * 900
@@ -62,10 +61,6 @@ async function hero(model: MbModel) {
     player.input.gazeX = target.yaw
     player.input.gazeY = target.pitch * 0.8
     player.input.gazeTracked = target.on
-    readout.yaw.textContent = pose.yaw.toFixed(2)
-    readout.pitch.textContent = pose.pitch.toFixed(2)
-    readout.eye.textContent = ((pose.eyeL + pose.eyeR) / 2).toFixed(2)
-    readout.mouth.textContent = pose.mouth.toFixed(2)
   }
 
   const motion = (m: MotionName) => {
@@ -98,8 +93,13 @@ async function hero(model: MbModel) {
     else if (e.key === '4') express('むっ')
   })
 
-  // pause when the hero is off screen
-  new IntersectionObserver(([en]) => (player.paused = !en.isIntersecting)).observe(stage)
+  // pause when the hero is off screen or the tab is hidden (no GPU work nobody sees)
+  let visible = true
+  new IntersectionObserver(([en]) => {
+    visible = en.isIntersecting
+    player.paused = !visible || document.hidden
+  }).observe(stage)
+  document.addEventListener('visibilitychange', () => (player.paused = !visible || document.hidden))
 }
 
 // ---------- exploded layers ----------
@@ -107,7 +107,7 @@ const ALT = new Set(['eyeClosed', 'mouthHalf', 'mouthOpen', 'expression'])
 
 function explode(model: MbModel) {
   const host = $('[data-explode]')!
-  const section = $('#layers')!
+  const section = $('#how')!
   const list = $('[data-layer-list]')!
   const deck = document.createElement('div')
   deck.className = 'deck'
@@ -126,12 +126,30 @@ function explode(model: MbModel) {
     name.textContent = l.name
     p.append(frame, img, name)
     deck.appendChild(p)
-    const li = document.createElement('li')
-    li.innerHTML = `<span>${l.name}</span><span>${String(i + 1).padStart(2, '0')}</span>`
-    list.appendChild(li)
-    return { el: p, img, name, li, layer: l, i }
+    return { el: p, img, name, layer: l, i }
   })
   const n = plates.length
+  const count = $('[data-layer-count]')
+  if (count) count.textContent = String(n)
+  // the list names kinds of parts (31 chips would be noise): in draw order, with how many of each
+  const LABEL: Record<string, string> = {
+    hairBack: '後ろ髪', body: '体', face: '顔', eyeClosed: '閉じた目', eye: '目', eyeMask: '白目', iris: '瞳',
+    mouth: '口', mouthHalf: '口', mouthOpen: '口', expression: '表情', hairFront: '前髪', hairAcc: '髪飾り'
+  }
+  const kinds: { label: string; first: number; n: number }[] = []
+  plates.forEach((p) => {
+    const label = LABEL[p.layer.role] ?? p.layer.name
+    const k = kinds.find((x) => x.label === label)
+    if (k) k.n++
+    else kinds.push({ label, first: p.i, n: 1 })
+  })
+  const nExpr = new Set(model.layers.filter((l) => l.role === 'expression').map((l) => l.expression)).size
+  const items = kinds.map((k) => {
+    const li = document.createElement('li')
+    li.textContent = k.label === '表情' ? `表情 ${nExpr}種` : k.n > 1 && k.label !== '口' ? `${k.label}（左右）` : k.label === '口' ? '口（閉じ・半開き・開き）' : k.label
+    list.appendChild(li)
+    return { li, first: k.first }
+  })
 
   const layout = () => {
     const H = host.clientHeight
@@ -158,12 +176,13 @@ function explode(model: MbModel) {
     host.classList.toggle('open', e > 0.35)
     deck.style.transform = `rotateX(${e * 52}deg) rotateZ(${-e * 32}deg) scale(${1 - e * 0.18})`
     for (const pl of plates) {
-      const z = (pl.i - (n - 1) / 2) * 46 * e
+      // the whole stack spans a fixed depth, however many parts the model has
+      const z = (pl.i - (n - 1) / 2) * Math.min(46, 520 / Math.max(1, n - 1)) * e
       pl.el.style.transform = `translateZ(${z}px)`
       // alternates (closed eyes, open mouth, expressions) only appear once the stack is apart
       pl.el.style.opacity = ALT.has(pl.layer.role) ? String(clamp((e - 0.3) / 0.4, 0, 1)) : '1'
-      pl.li.classList.toggle('lit', e > 0.05 && pl.i <= Math.round(e * (n - 1)))
     }
+    for (const it of items) it.li.classList.toggle('lit', e > 0.05 && it.first <= Math.round(e * (n - 1)))
   }
   const onScroll = () => {
     if (!raf) raf = requestAnimationFrame(update)
@@ -203,7 +222,12 @@ async function downloads() {
   }
   const mine = isWin ? 'win-x64-setup.exe' : isMac ? `mac-${macArch}.dmg` : null
   const note = $('[data-dl-note]')
-  if (note) note.textContent = isWin ? 'Windows 10 / 11 用' : isMac ? (macArch === 'arm64' ? 'Apple シリコンの Mac 用' : 'Intel Mac 用') : 'Mac / Windows 用（スマホでは動きません）'
+  if (note)
+    note.textContent = isWin
+      ? 'お使いの Windows 用をダウンロードします。無料です。'
+      : isMac
+        ? `お使いの Mac（${macArch === 'arm64' ? 'Apple シリコン' : 'Intel'}）用をダウンロードします。無料です。`
+        : 'Mac と Windows で使えます（スマホでは動きません）。無料です。'
   $$<HTMLAnchorElement>('[data-asset]').forEach((a) => a.classList.toggle('me', a.dataset.asset === mine))
 
   try {
@@ -215,7 +239,7 @@ async function downloads() {
       const f = find(a.dataset.asset!)
       if (f) {
         a.href = f.browser_download_url
-        a.querySelector('.mono')!.textContent += ` · ${Math.round(f.size / 1e6)}MB`
+        a.querySelector('.sub')!.textContent += `、${Math.round(f.size / 1e6)}MB`
       }
     })
     const primary = $<HTMLAnchorElement>('[data-dl="primary"]')
@@ -223,12 +247,26 @@ async function downloads() {
     if (primary && f) primary.href = f.browser_download_url
     $$('[data-version]').forEach((el) => (el.textContent = rel.tag_name.replace(/^v/, '')))
     const meta = $('[data-release-meta]')
-    if (meta) meta.textContent = `${rel.tag_name} · ${new Date(rel.published_at).toLocaleDateString('ja-JP')} 公開`
+    if (meta) meta.textContent = `最新は ${rel.tag_name}（${new Date(rel.published_at).toLocaleDateString('ja-JP')} 公開）です。`
   } catch {}
+}
+
+// ---------- copy the OBS URL ----------
+function copyButtons() {
+  $$<HTMLButtonElement>('[data-copy]').forEach((b) =>
+    b.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(b.dataset.copy!)
+        b.textContent = 'コピーしました'
+        setTimeout(() => (b.textContent = 'コピー'), 1600)
+      } catch {}
+    })
+  )
 }
 
 compare()
 downloads()
+copyButtons()
 loadSample().then((m) => {
   hero(m)
   explode(m)

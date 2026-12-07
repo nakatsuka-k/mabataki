@@ -24,7 +24,7 @@ export interface ModelSummary {
 }
 
 export type Mode = 'layers' | 'motion' | 'live'
-export type CanvasBg = 'dark' | 'checker' | 'light' | 'green' | 'blue'
+export type CanvasBg = 'dark' | 'checker' | 'light' | 'ink' | 'green' | 'blue'
 
 interface State {
   view: 'home' | 'create' | 'studio'

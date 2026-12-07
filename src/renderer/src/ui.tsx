@@ -4,10 +4,10 @@ export function Logo({ size = 22 }: { size?: number }) {
   // An almond eye that blinks every few seconds — the whole product in one mark.
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden className="logo">
-      <rect x="0" y="0" width="24" height="24" rx="6" fill="#ff5a1f" />
+      <rect x="0" y="0" width="24" height="24" rx="6" fill="#2f6fd0" />
       <g className="logo-lid">
-        <path d="M4.5 12.4c2.2-3.6 4.8-5.2 7.5-5.2s5.3 1.6 7.5 5.2c-2.2 3.4-4.8 5-7.5 5s-5.3-1.6-7.5-5z" fill="#1c0a03" />
-        <circle cx="12.6" cy="12.2" r="2.7" fill="#ff5a1f" />
+        <path d="M4.5 12.4c2.2-3.6 4.8-5.2 7.5-5.2s5.3 1.6 7.5 5.2c-2.2 3.4-4.8 5-7.5 5s-5.3-1.6-7.5-5z" fill="#fff" />
+        <circle cx="12.6" cy="12.2" r="2.9" fill="#23263b" />
         <circle cx="13.6" cy="11.2" r="0.9" fill="#fff" />
       </g>
       <style>{`.logo-lid{transform-origin:12px 12.4px;animation:mbblink 5s infinite}@keyframes mbblink{0%,92%,100%{transform:scaleY(1)}95%{transform:scaleY(.08)}}`}</style>

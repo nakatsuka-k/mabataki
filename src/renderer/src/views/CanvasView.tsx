@@ -138,9 +138,10 @@ export default function CanvasView() {
   }
 
   const BGS: [CanvasBg, string, string][] = [
-    ['dark', '#16161a', 'ダーク'],
-    ['checker', 'repeating-conic-gradient(#3a3a40 0 25%, #222226 0 50%) 0 0 / 8px 8px', '透過'],
-    ['light', '#ecebe7', 'ライト'],
+    ['dark', '#e3e9f1', '方眼'],
+    ['checker', 'repeating-conic-gradient(#dfe5ee 0 25%, #ffffff 0 50%) 0 0 / 12px 12px', '透過'],
+    ['light', '#ffffff', '白'],
+    ['ink', '#23263b', '暗い色'],
     ['green', '#00b140', 'グリーンバック'],
     ['blue', '#0047bb', 'ブルーバック']
   ]
@@ -164,8 +165,8 @@ export default function CanvasView() {
             const e = p.toScreen(0, model.rig.eyeLine)
             return (
               <>
-                <ellipse cx={c.x} cy={c.y} rx={rx} ry={ry} fill="none" stroke="#ff5a1f" strokeDasharray="4 4" strokeWidth={1.2} opacity={0.8} />
-                <line x1={c.x - rx * 1.4} x2={c.x + rx * 1.4} y1={e.y} y2={e.y} stroke="#ff5a1f" strokeWidth={1} opacity={0.5} />
+                <ellipse cx={c.x} cy={c.y} rx={rx} ry={ry} fill="none" stroke="#2f6fd0" strokeDasharray="4 4" strokeWidth={1.2} opacity={0.8} />
+                <line x1={c.x - rx * 1.4} x2={c.x + rx * 1.4} y1={e.y} y2={e.y} stroke="#2f6fd0" strokeWidth={1} opacity={0.5} />
               </>
             )
           })()}
@@ -181,9 +182,9 @@ export default function CanvasView() {
                   ;(e.currentTarget.ownerSVGElement?.parentElement as HTMLElement)?.setPointerCapture(e.pointerId)
                 }}
               >
-                <circle cx={s.x} cy={s.y} r={9} fill="rgba(255,90,31,0.18)" />
-                <circle cx={s.x} cy={s.y} r={4.5} fill="#ff5a1f" stroke="#fff" strokeWidth={1.5} />
-                <text x={s.x + 12} y={s.y + 4} fill="#f3f2ef" fontSize={11} fontWeight={600} style={{ paintOrder: 'stroke', stroke: '#0b0b0d', strokeWidth: 3 }}>
+                <circle cx={s.x} cy={s.y} r={9} fill="rgba(47,111,208,0.18)" />
+                <circle cx={s.x} cy={s.y} r={4.5} fill="#2f6fd0" stroke="#fff" strokeWidth={1.5} />
+                <text x={s.x + 12} y={s.y + 4} fill="#23263b" fontSize={11} fontWeight={600} style={{ paintOrder: 'stroke', stroke: '#ffffff', strokeWidth: 3 }}>
                   {h.label}
                 </text>
               </g>

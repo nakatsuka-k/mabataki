@@ -4,84 +4,80 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Mabataki — 一枚絵が、まばたきする。</title>
-    <meta name="description" content="立ち絵を1枚入れるだけで、髪・顔・目・口をレイヤーに分けて、配信で動くVTuberモデルに。Mac / Windows 対応、無料。" />
+    <meta name="description" content="立ち絵を1枚入れると、髪・顔・目・口をパーツに分けて、配信で動くVTuberモデルにします。Mac と Windows 用、無料。" />
     <meta property="og:title" content="Mabataki — 一枚絵が、まばたきする。" />
-    <meta property="og:description" content="立ち絵1枚から、配信で動くVTuberモデルを。Mac / Windows、無料。" />
+    <meta property="og:description" content="立ち絵1枚から、配信で動くVTuberモデルを。Mac と Windows 用、無料。" />
     <meta property="og:image" content="/og.png" />
     <meta name="twitter:card" content="summary_large_image" />
+    <meta name="theme-color" content="#eef2f7" />
     <link rel="icon" href="/favicon.png" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=Dela+Gothic+One&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans+JP:wght@400;500;700&display=swap"
-      rel="stylesheet"
-    />
+    <link href="https://fonts.googleapis.com/css2?family=Klee+One:wght@600&family=Zen+Kaku+Gothic+New:wght@400;700&display=swap" rel="stylesheet" />
+    <link rel="preload" href="/sample/model.json" as="fetch" crossorigin />
     <link rel="stylesheet" href="./style.css" />
   </head>
   <body>
     <header class="bar">
-      <a class="brand" href="#top"><img src="/favicon.png" alt="" width="22" height="22" />Mabataki</a>
-      <nav>
-        <a href="#layers">しくみ</a>
+      <a class="brand" href="#top" aria-label="Mabataki トップへ"><img src="/favicon.png" alt="" width="24" height="24" />Mabataki</a>
+      <nav aria-label="ページ内">
+        <a href="#how">しくみ</a>
         <a href="#live">配信</a>
         <a href="#keys">AIキー</a>
         <a href="https://github.com/nakatsuka-k/mabataki">GitHub</a>
-        <a class="pill" href="#download">ダウンロード</a>
       </nav>
+      <a class="btn small" href="#download">ダウンロード</a>
     </header>
 
     <main id="top">
       <section class="hero">
         <div class="hero-copy">
-          <p class="kicker mono">v<span data-version>0.1</span> · macOS / Windows · 無料</p>
-          <h1>一枚絵が、<br /><em>まばたき</em>する。</h1>
+          <h1>一枚絵が、<br />まばたきする。</h1>
           <p class="lede">
-            立ち絵を1枚入れると、髪・顔・目・口をレイヤーに分けてリグを組みます。カメラに合わせて首をふり、しゃべれば口が動いて、ぴょんと跳ねる。そのままOBSに出せます。
+            立ち絵を1枚入れると、髪・顔・目・口をパーツに分けて動かせるようにします。カメラに合わせて首をふり、しゃべれば口が動く。そのままOBSに出せます。
           </p>
           <div class="cta">
-            <a class="btn primary" data-dl="primary" href="#download">ダウンロード</a>
-            <a class="btn ghost" href="https://github.com/nakatsuka-k/mabataki">ソースを見る</a>
+            <a class="btn" data-dl="primary" href="#download">ダウンロード</a>
+            <a class="btn quiet" href="https://github.com/nakatsuka-k/mabataki">ソースを見る</a>
           </div>
-          <p class="hint mono" data-dl-note></p>
+          <p class="meta" data-dl-note>Mac と Windows で使えます。無料です。</p>
         </div>
 
-        <figure class="stage" id="stage">
+        <figure class="cel" id="stage">
+          <span class="pegs" aria-hidden="true"><i></i><i class="long"></i><i></i></span>
           <canvas id="stage-canvas" aria-label="Mabataki で動くサンプルモデル"></canvas>
-          <div class="readout mono" aria-hidden="true">
-            <span>yaw <b data-r="yaw">0.00</b></span>
-            <span>pitch <b data-r="pitch">0.00</b></span>
-            <span>eye <b data-r="eye">1.00</b></span>
-            <span>mouth <b data-r="mouth">0.00</b></span>
-          </div>
-          <figcaption>
-            <span class="mono">これはスクショではありません。</span>カーソルを追いかけます。クリックでジャンプ。
-          </figcaption>
-          <div class="keys" role="group" aria-label="動き">
-            <button data-m="jump"><kbd>Space</kbd>ジャンプ</button>
-            <button data-m="hop"><kbd>H</kbd>ぴょんぴょん</button>
-            <button data-m="nod"><kbd>N</kbd>うなずき</button>
-            <button data-m="tilt"><kbd>T</kbd>かしげ</button>
-            <button data-m="wiggle"><kbd>W</kbd>ふりふり</button>
-            <button data-x="にっこり"><kbd>1</kbd>にっこり</button>
-            <button data-x="びっくり"><kbd>2</kbd>びっくり</button>
-            <button data-x="てれ"><kbd>3</kbd>てれ</button>
-            <button data-x="むっ"><kbd>4</kbd>むっ</button>
-          </div>
+          <figcaption class="note">カーソルを目で追います。クリックでジャンプ。</figcaption>
         </figure>
+
+        <div class="controls" role="group" aria-label="サンプルを動かす">
+          <div class="row">
+            <span class="row-label">動き</span>
+            <button data-m="jump">ジャンプ<kbd>Space</kbd></button>
+            <button data-m="hop">ぴょんぴょん<kbd>H</kbd></button>
+            <button data-m="nod">うなずき<kbd>N</kbd></button>
+            <button data-m="tilt">かしげ<kbd>T</kbd></button>
+            <button data-m="wiggle">ふりふり<kbd>W</kbd></button>
+          </div>
+          <div class="row">
+            <span class="row-label">表情</span>
+            <button data-x="にっこり">にっこり<kbd>1</kbd></button>
+            <button data-x="びっくり">びっくり<kbd>2</kbd></button>
+            <button data-x="てれ">てれ<kbd>3</kbd></button>
+            <button data-x="むっ">むっ<kbd>4</kbd></button>
+          </div>
+        </div>
       </section>
 
-      <section class="layers" id="layers">
+      <section class="how" id="how">
         <div class="sticky">
-          <div class="layers-copy">
-            <p class="kicker mono">01 — レイヤー分け</p>
-            <h2>1枚の絵を、<br />13枚に。</h2>
+          <div class="how-copy">
+            <h2>1枚の絵を、重なったセルに分けます。</h2>
             <p>
-              髪は切り抜きません。AIに「髪をとった絵」「前髪だけ」「後ろ髪だけ」「首から下」を1枚ずつ描かせて、元の絵に重ね合わせます。目を閉じた絵・口を開けた絵も、髪をとった絵から描かせます。
+              髪は切り抜きません。AIに「髪をとった絵」「前髪だけ」「後ろ髪だけ」「首から下」を1枚ずつ描かせて、元の絵に重ねます。目を閉じた顔、口を開けた顔、表情も、髪をとった絵から描かせます。
             </p>
-            <p>
-              隠れていた所も、推測で塗るのではなく描いてあります。前髪の下のおでこ、顔の後ろの髪、あごの下の首。だから首を振っても、どこにも穴が開きません。
-            </p>
-            <ol class="layer-list mono" data-layer-list></ol>
+            <p>隠れていた所も描いてあるので、首を振っても穴は開きません。前髪の下のおでこも、顔の後ろの髪も、あごの下の首もあります。</p>
+            <p class="count"><b data-layer-count>31</b> 枚のパーツに分かれています。スクロールすると広がります。</p>
+            <ul class="layer-list" data-layer-list></ul>
           </div>
           <div class="explode" data-explode aria-hidden="true"></div>
         </div>
@@ -89,87 +85,82 @@
 
       <section class="edges">
         <div class="edges-copy">
-          <p class="kicker mono">02 — フチ</p>
-          <h2>前髪が、<br />ギザギザにならない。</h2>
+          <h2>前髪の縁が、描いた線のまま。</h2>
           <p>
-            一枚絵から前髪を切り取ると、おでこに髪の切れ端がノコギリのように残ります。首を振ると、それが見えてしまう。Mabataki は髪をAIに描き直させるので、髪のフチは描いた線そのままです。描いた髪が元の絵の髪からはみ出したら、その部品だけ描き直させます。
+            一枚絵から前髪を切り取ると、おでこに髪の切れ端がノコギリのように残り、首を振ると見えてしまいます。Mabataki は髪を描き直させるので、縁は描いた線そのままです。元の絵の髪からはみ出した部品は、描き直させます。
           </p>
           <dl class="stats">
-            <div><dt class="mono">首振り時の隙間</dt><dd>4108 → <b>0</b> px</dd></div>
-            <div><dt class="mono">フチの白残り</dt><dd><b>0</b> %</dd></div>
-            <div><dt class="mono">フチのにじみ</dt><dd>11 → <b>1.7</b></dd></div>
+            <div><dt>首を振ったときのすき間</dt><dd>4108 → 0 px</dd></div>
+            <div><dt>黒背景での縁のにじみ</dt><dd>49 → 1.7</dd></div>
           </dl>
-          <p class="fine">同じテスト絵・同じ動きでの計測。測り方はリポジトリの <a href="https://github.com/nakatsuka-k/mabataki/tree/main/tools/layer-lab">tools/layer-lab</a> にあります。</p>
+          <p class="fine">同じテスト絵、同じ動きで測った値です。測り方は <a href="https://github.com/nakatsuka-k/mabataki/tree/main/tools/layer-lab">tools/layer-lab</a> にあります。</p>
         </div>
         <div class="compare" data-compare>
-          <img src="/edge-before.png" alt="切り抜き：首を振ると前髪の切れ端が見える" />
-          <img src="/edge-after.png" alt="Mabataki：描き直した前髪" class="after" />
-          <input type="range" min="0" max="100" value="50" aria-label="比較" />
-          <span class="tag l mono">切り抜き（首振り中）</span><span class="tag r mono">描き直し（首振り中）</span>
+          <img src="/edge-before.webp" alt="切り抜いた場合：首を振ると前髪の切れ端が見える" width="800" height="800" loading="lazy" />
+          <img src="/edge-after.webp" alt="Mabataki：描き直した前髪" class="after" width="800" height="800" loading="lazy" />
+          <input type="range" min="0" max="100" value="50" aria-label="切り抜きと描き直しを比べる" />
+          <span class="tag l">切り抜き</span><span class="tag r">描き直し</span>
         </div>
       </section>
 
       <section class="live" id="live">
-        <p class="kicker mono">03 — 配信</p>
-        <h2>OBSに、URLを1行。</h2>
-        <div class="obs">
-          <div class="obs-field">
-            <span class="mono label">ブラウザソース · URL</span>
-            <code class="mono">http://127.0.0.1:47815/</code>
+        <h2>OBS には、URLを貼るだけ。</h2>
+        <div class="live-grid">
+          <div class="obs">
+            <span class="obs-label">ブラウザソースのURL</span>
+            <code>http://127.0.0.1:47815/</code>
+            <button class="copy" data-copy="http://127.0.0.1:47815/">コピー</button>
           </div>
-          <p>
-            アプリの「配信」タブで出るURLを、OBSの「ソース ＋ → ブラウザ」に貼るだけ。背景は最初から透明です。デスクトップに透過ウィンドウで出すこともできます。
-          </p>
-          <p>
-            顔の動きはWebカメラ（MediaPipe）で読み取ります。映像はパソコンの外に出ません。カメラが無くても、マイクの声で口パクと「声で跳ねる」が使えます。
-          </p>
+          <div class="live-copy">
+            <p>アプリの「配信」タブに出るURLを、OBSの「ソース」→「ブラウザ」に貼ってください。背景は最初から透明です。デスクトップに透過ウィンドウで出すこともできます。</p>
+            <p>顔の動きはWebカメラで読み取ります。映像はパソコンの外に出ません。カメラが無くても、マイクの声で口が動きます。</p>
+          </div>
         </div>
       </section>
 
       <section class="keys-sec" id="keys">
-        <p class="kicker mono">04 — AIキー</p>
-        <h2>自分のキーで、使った分だけ。</h2>
-        <p class="lede-s">アカウント登録はありません。キーはOSのキーチェーンで暗号化して保存し、各AIサービスに直接リクエストします。</p>
+        <h2>AIは自分のキーで、使った分だけ。</h2>
+        <p class="lede-s">アカウント登録はいりません。キーはOSの暗号化された保管場所に入れ、各AIサービスに直接送ります。</p>
         <table class="ai">
           <thead>
-            <tr><th>やること</th><th>使えるAI</th><th class="mono">目安</th></tr>
+            <tr><th>やること</th><th>使えるAI</th><th>目安</th></tr>
           </thead>
           <tbody>
-            <tr><td>絵の解析（顔・目・口の位置）</td><td>Claude / Gemini</td><td class="mono">1回 数円</td></tr>
-            <tr><td>差分画像（目閉じ・口開き・色分け・表情）</td><td>Gemini / OpenAI</td><td class="mono">1体 数十円</td></tr>
-            <tr><td>言葉で調整（⌘K アシスタント）</td><td>Claude</td><td class="mono">1回 1円未満</td></tr>
+            <tr><td>絵を読む（顔・目・口の位置）</td><td>Claude / Gemini</td><td>1回 数円</td></tr>
+            <tr><td>パーツと表情を描く</td><td>Gemini / OpenAI</td><td>1体 数十円</td></tr>
+            <tr><td>言葉で調整する（⌘K）</td><td>Claude</td><td>1回 1円未満</td></tr>
           </tbody>
         </table>
-        <p class="fine">キーが無くても「サンプルを開く」で、ここにいる子をそのまま動かせます。</p>
+        <p class="fine">キーが無くても「サンプルを開く」で、この子を動かせます。</p>
       </section>
 
       <section class="download" id="download">
         <h2>ダウンロード</h2>
         <div class="dl-grid" data-dl-grid>
           <a class="dl" data-asset="mac-arm64.dmg" href="https://github.com/nakatsuka-k/mabataki/releases/latest">
-            <span class="os">macOS</span><span class="mono">Apple シリコン（M1〜）· .dmg</span>
+            <span class="os">Mac（Apple シリコン）</span><span class="sub">M1 以降、.dmg</span>
           </a>
           <a class="dl" data-asset="mac-x64.dmg" href="https://github.com/nakatsuka-k/mabataki/releases/latest">
-            <span class="os">macOS</span><span class="mono">Intel · .dmg</span>
+            <span class="os">Mac（Intel）</span><span class="sub">.dmg</span>
           </a>
           <a class="dl" data-asset="win-x64-setup.exe" href="https://github.com/nakatsuka-k/mabataki/releases/latest">
-            <span class="os">Windows</span><span class="mono">10 / 11 · インストーラー</span>
+            <span class="os">Windows</span><span class="sub">10 / 11、インストーラー</span>
           </a>
         </div>
         <details class="mac-note">
-          <summary>macOSで「開発元を確認できません」と出たら</summary>
+          <summary>Mac で「開発元を確認できません」と出たとき</summary>
           <p>
-            まだAppleの公証を受けていないためです。Finderでアプリを右クリック →「開く」を選ぶと起動できます（初回だけ）。それでも開けない場合は「システム設定 → プライバシーとセキュリティ」の下にある「このまま開く」を押してください。
+            まだAppleの公証を受けていないためです。Finderでアプリを右クリックして「開く」を選ぶと起動できます（初回だけ）。それでも開けないときは「システム設定」の「プライバシーとセキュリティ」にある「このまま開く」を押してください。
           </p>
         </details>
-        <p class="fine mono" data-release-meta></p>
+        <p class="fine" data-release-meta></p>
       </section>
     </main>
 
     <footer class="foot">
-      <span>Mabataki · MIT License</span>
+      <span>Mabataki（MIT License）</span>
       <a href="https://github.com/nakatsuka-k/mabataki">GitHub</a>
-      <a href="https://github.com/nakatsuka-k/mabataki/issues">不具合・要望</a>
+      <a href="https://github.com/nakatsuka-k/mabataki/issues">不具合・要望を送る</a>
     </footer>
 
     <script type="module" src="./main.ts"></script>
