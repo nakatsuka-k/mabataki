@@ -94,6 +94,8 @@ async function hero(model: MbModel) {
       motion(m)
     } else if (e.key === '1') express('にっこり')
     else if (e.key === '2') express('びっくり')
+    else if (e.key === '3') express('てれ')
+    else if (e.key === '4') express('むっ')
   })
 
   // pause when the hero is off screen

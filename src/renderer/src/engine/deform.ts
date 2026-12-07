@@ -78,12 +78,14 @@ export function layerAlpha(layer: MbLayer, pose: Pose, model: MbModel): number {
     }
     case 'mouthHalf': {
       const o = pose.mouth
-      a *= smooth(0.08, 0.3, o) * (1 - smooth(0.55, 0.8, o))
+      // mouth drawings swap in a short window mid-way instead of a long cross-fade (two half-transparent mouths
+      // show doubled lips); the shape keeps changing continuously through the deformer
+      a *= smooth(0.13, 0.19, o) * (1 - smooth(0.6, 0.66, o))
       break
     }
     case 'mouthOpen': {
       const hasHalf = model.layers.some((l) => l.role === 'mouthHalf')
-      a *= hasHalf ? smooth(0.5, 0.8, pose.mouth) : smooth(0.08, 0.6, pose.mouth)
+      a *= hasHalf ? smooth(0.6, 0.66, pose.mouth) : smooth(0.25, 0.33, pose.mouth)
       break
     }
     case 'expression': {
@@ -92,7 +94,7 @@ export function layerAlpha(layer: MbLayer, pose: Pose, model: MbModel): number {
         const o = layer.side === 'L' ? pose.eyeL : pose.eyeR
         const hasClosed = model.layers.some((l) => l.role === 'eyeClosed' && l.side === layer.side)
         a *= e * (hasClosed ? smooth(0.2, 0.32, o) : 1)
-      } else if (layer.exprPart === 'mouth') a *= e * (1 - smooth(0.08, 0.3, pose.mouth))
+      } else if (layer.exprPart === 'mouth') a *= e * (1 - smooth(0.13, 0.19, pose.mouth))
       else a *= e
       return a
     }
