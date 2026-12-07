@@ -46,3 +46,4 @@ publish:
   provider: github
   owner: nakatsuka-k
   repo: mabataki
+  releaseType: release
