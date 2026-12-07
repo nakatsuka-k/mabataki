@@ -145,16 +145,24 @@ function GeneratedParts() {
           return (
             <figure key={r.kind} className={`gp ${on ? 'on' : ''}`} onClick={() => !busy && setPick((p) => (on ? p.filter((x) => x !== r.kind) : [...p, r.kind]))}>
               <img src={thumbs[r.kind]} alt="" />
-              <figcaption>
-                {r.label}
-                {v != null && <span className={`qv ${grade(v)}`}>{Math.round(v * 100)}%</span>}
-              </figcaption>
+              {v != null && (
+                <span className={`qv ${grade(v)}`} title="元の絵と重なっている割合">
+                  {Math.round(v * 100)}%
+                </span>
+              )}
+              {on && (
+                <span className="gpcheck">
+                  <Icon name="check" size={11} stroke={2.4} />
+                </span>
+              )}
+              <figcaption title={r.label}>{r.label}</figcaption>
             </figure>
           )
         })}
       </div>
-      <button className="btn primary" style={{ width: '100%', marginTop: 10 }} disabled={!pick.length || !!busy} onClick={redraw}>
-        {busy ?? (pick.length ? `選んだ ${pick.length} 枚を描き直す` : 'パーツを選んでください')}
+      <button className={`btn ${pick.length ? 'primary' : ''}`} style={{ width: '100%', marginTop: 10 }} disabled={!pick.length || !!busy} onClick={redraw}>
+        <Icon name="refresh" size={14} />
+        {busy ?? (pick.length ? `選んだ ${pick.length} 枚を描き直す` : '描き直すパーツを選ぶ')}
       </button>
     </div>
   )
@@ -162,10 +170,24 @@ function GeneratedParts() {
 
 /* ------------------------------------------------------------------ layers */
 
+const GROUPS: { id: string; label: string; icon: string; roles: LayerRole[] }[] = [
+  { id: 'hair', label: '髪', icon: 'hair', roles: ['hairFront', 'hairAcc', 'hairBack'] },
+  { id: 'face', label: '顔', icon: 'face', roles: ['face', 'eye', 'eyeClosed', 'eyeMask', 'iris', 'mouth', 'mouthHalf', 'mouthOpen'] },
+  { id: 'expr', label: '表情', icon: 'smile', roles: ['expression'] },
+  { id: 'body', label: '体', icon: 'shirt', roles: ['body', 'extra'] }
+]
+
 export function LayersPanel() {
   const { model, selected, set, patchModel } = useApp()
+  // expressions are many small overlays nobody edits one by one: folded until asked for
+  const [open, setOpen] = useState<Record<string, boolean>>({ hair: true, face: true, expr: false, body: true })
   if (!model) return null
   const list = [...model.layers].reverse()
+  const setVisible = (ids: string[], v: boolean) =>
+    patchModel((m) => {
+      for (const l of m.layers) if (ids.includes(l.id)) l.visible = v
+      return m
+    })
   return (
     <aside className="leftbar">
       <div className="panel-head">
@@ -173,32 +195,60 @@ export function LayersPanel() {
         <span className="mono">{model.layers.length}</span>
       </div>
       <div className="layers">
-        {list.map((l) => (
-          <div key={l.id} className={`layer ${selected === l.id ? 'sel' : ''} ${l.visible ? '' : 'hidden'}`} onClick={() => set({ selected: l.id })}>
-            <div className="lt" style={{ backgroundImage: `url("${model.images[l.image]}")` }} />
-            <div style={{ minWidth: 0 }}>
-              <div className="ln">{l.name}</div>
-              <div className="lr">
-                {ROLE_LABEL[l.role]}
-                {l.physics || l.clump ? ' · 揺れ' : l.pin ? ' · 房に固定' : ''}
+        {GROUPS.map((g) => {
+          const items = list.filter((l) => g.roles.includes(l.role))
+          if (!items.length) return null
+          const shown = items.filter((l) => l.visible).length
+          const isOpen = open[g.id] || items.some((l) => l.id === selected)
+          return (
+            <div key={g.id} className="lgroup">
+              <div className={`lghead ${isOpen ? 'open' : ''}`} onClick={() => setOpen((o) => ({ ...o, [g.id]: !isOpen }))}>
+                <Icon name="chev" size={12} />
+                <Icon name={g.icon} size={14} />
+                <span className="lgname">{g.label}</span>
+                <span className="lgcount mono">{items.length}</span>
+                <button
+                  className="eye"
+                  title={shown ? 'まとめて隠す' : 'まとめて表示'}
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    setVisible(
+                      items.map((l) => l.id),
+                      !shown
+                    )
+                  }}
+                >
+                  <Icon name={shown ? 'eye' : 'eyeOff'} size={14} />
+                </button>
               </div>
+              {isOpen &&
+                items.map((l) => (
+                  <div key={l.id} className={`layer ${selected === l.id ? 'sel' : ''} ${l.visible ? '' : 'hidden'}`} onClick={() => set({ selected: selected === l.id ? null : l.id })}>
+                    <div className="lt" style={{ backgroundImage: `url("${model.images[l.image]}")` }} />
+                    <div style={{ minWidth: 0 }}>
+                      <div className="ln" title={l.name}>
+                        {l.role === 'expression' ? l.name.replace(/^表情：/, '') : l.name}
+                      </div>
+                      <div className="lr">
+                        {ROLE_LABEL[l.role]}
+                        {l.physics || l.clump ? ' · 揺れ' : l.pin ? ' · 房に固定' : ''}
+                      </div>
+                    </div>
+                    <button
+                      className="eye"
+                      title={l.visible ? '隠す' : '表示'}
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        setVisible([l.id], !l.visible)
+                      }}
+                    >
+                      <Icon name={l.visible ? 'eye' : 'eyeOff'} size={14} />
+                    </button>
+                  </div>
+                ))}
             </div>
-            <button
-              className="eye"
-              title={l.visible ? '隠す' : '表示'}
-              onClick={(e) => {
-                e.stopPropagation()
-                patchModel((m) => {
-                  const t = m.layers.find((x) => x.id === l.id)!
-                  t.visible = !t.visible
-                  return m
-                })
-              }}
-            >
-              <Icon name={l.visible ? 'eye' : 'eyeOff'} size={14} />
-            </button>
-          </div>
-        ))}
+          )
+        })}
       </div>
     </aside>
   )
@@ -654,7 +704,7 @@ export function LiveInspector() {
             <Icon name="cursor" size={14} /> カメラが無いとき
           </span>
         </h3>
-        <div className="seg" style={{ width: '100%' }}>
+        <div className="seg full">
           {(
             [
               ['mouse', 'マウス', 'cursor'],

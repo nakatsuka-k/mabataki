@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import sampleArt from '../assets/sample.webp'
 import { importMbtk, openModel, refreshList } from '../modelio'
 import { useApp } from '../store'
 import { Icon, Logo, timeAgo, useDismiss } from '../ui'
@@ -114,8 +115,37 @@ export default function Home() {
     }
   }
 
+  // an illustration can also be pasted (⌘V / Ctrl+V) or dropped anywhere on the window
+  useEffect(() => {
+    const onPaste = async (e: ClipboardEvent) => {
+      const f = [...(e.clipboardData?.files ?? [])].find((x) => x.type.startsWith('image/'))
+      if (!f) return
+      e.preventDefault()
+      startFromBytes(f.name || 'pasted.png', new Uint8Array(await f.arrayBuffer()))
+    }
+    window.addEventListener('paste', onPaste)
+    return () => window.removeEventListener('paste', onPaste)
+  }, [])
+  const drop = {
+    onDragOver: (e: React.DragEvent) => {
+      e.preventDefault()
+      setOver(true)
+    },
+    onDragLeave: (e: React.DragEvent) => {
+      if (!e.currentTarget.contains(e.relatedTarget as Node)) setOver(false)
+    },
+    onDrop: async (e: React.DragEvent) => {
+      e.preventDefault()
+      setOver(false)
+      const f = e.dataTransfer.files[0]
+      if (!f) return
+      const r = await readFile(f)
+      startFromBytes(r.name, new Uint8Array(await r.blob.arrayBuffer()))
+    }
+  }
+
   return (
-    <div className="home">
+    <div className="home" {...drop}>
       <TopBar>
         <div className="brand">
           <Logo />
@@ -138,23 +168,7 @@ export default function Home() {
           <p className="home-sub">
             立ち絵1枚から、配信で動くモデルを。
           </p>
-          <div
-            className={`dropzone ${over ? 'over' : ''}`}
-            onClick={pick}
-            onDragOver={(e) => {
-              e.preventDefault()
-              setOver(true)
-            }}
-            onDragLeave={() => setOver(false)}
-            onDrop={async (e) => {
-              e.preventDefault()
-              setOver(false)
-              const f = e.dataTransfer.files[0]
-              if (!f) return
-              const r = await readFile(f)
-              startFromBytes(r.name, new Uint8Array(await r.blob.arrayBuffer()))
-            }}
-          >
+          <div className={`dropzone ${over ? 'over' : ''}`} onClick={pick}>
             <div className="marks">
               <i />
               <i />
@@ -165,6 +179,10 @@ export default function Home() {
               <Icon name="image" size={28} stroke={1.4} />
               <strong>立ち絵をドロップ</strong>
               <span>またはクリックして選ぶ（PNG・JPG・WebP）</span>
+              <span className="dz-keys">
+                <span className="kbd">{navigator.platform.startsWith('Mac') ? '⌘' : 'Ctrl'}</span>
+                <span className="kbd">V</span> で貼り付けも
+              </span>
             </div>
           </div>
           <div className="steps-inline">
@@ -184,45 +202,74 @@ export default function Home() {
         </section>
         <section className="home-right">
           <header>
-            <h2>つくったモデル</h2>
-            <button className="btn ghost nodrag" onClick={sample}>
-              サンプルを開く
-            </button>
+            <h2>
+              つくったモデル{models.length > 0 && <span className="count mono">{models.length}</span>}
+            </h2>
+            {models.length > 0 && (
+              <button className="btn ghost nodrag" onClick={sample}>
+                <Icon name="play" size={13} /> サンプル
+              </button>
+            )}
           </header>
           <div className="model-list">
             {models.length === 0 && (
-              <div className="empty">
-                まだモデルがありません
-                <br />
-                キーが無くても、サンプルで試せます
-                <div style={{ marginTop: 14 }}>
-                  <button className="btn primary nodrag" onClick={sample}>
+              <div className="sample-card" onClick={sample}>
+                <div className="art">
+                  <img src={sampleArt} alt="" draggable={false} />
+                </div>
+                <div className="body">
+                  <b>まずはサンプルで</b>
+                  <span>キーが無くても、すぐ動かせます</span>
+                  <button className="btn primary nodrag">
                     <Icon name="play" size={14} /> サンプルを開く
                   </button>
                 </div>
               </div>
             )}
-            {models.map((m) => (
-              <div key={m.id} className="model-row" style={{ position: 'relative' }} onClick={() => openModel(m.id)}>
-                <div className="thumb" style={{ backgroundImage: m.thumbnail ? `url("${m.thumbnail}")` : undefined }} />
-                <div>
-                  <div className="name">{m.name}</div>
-                  <div className="meta">
-                    {m.layers} レイヤー · {timeAgo(m.updatedAt)}
+            {models.length === 0 && (
+              <div className="features">
+                {(
+                  [
+                    ['camera', 'カメラで動く', '顔の向き・まばたき・口'],
+                    ['mic', 'マイクで口パク', '母音で口の形も'],
+                    ['live', 'OBS にそのまま', '背景透過のURL'],
+                    ['layersStack', 'PSD 書き出し', 'Live2D の下ごしらえに']
+                  ] as const
+                ).map(([icon, t, d]) => (
+                  <div key={t} className="feature">
+                    <Icon name={icon} size={18} />
+                    <b>{t}</b>
+                    <span>{d}</span>
                   </div>
-                </div>
-                <button
-                  className="btn ghost icon more"
-                  onClick={(e) => {
-                    e.stopPropagation()
-                    setMenu(m.id)
-                  }}
-                >
-                  <Icon name="more" />
-                </button>
-                {menu === m.id && <RowMenu id={m.id} onClose={() => setMenu(null)} />}
+                ))}
               </div>
-            ))}
+            )}
+            <div className="model-grid">
+              {models.map((m) => (
+                <div key={m.id} className="model-card" onClick={() => openModel(m.id)}>
+                  <div className="thumb" style={{ backgroundImage: m.thumbnail ? `url("${m.thumbnail}")` : undefined }} />
+                  <div className="info">
+                    <div className="name" title={m.name}>
+                      {m.name}
+                    </div>
+                    <div className="meta">
+                      {m.layers} レイヤー · {timeAgo(m.updatedAt)}
+                    </div>
+                  </div>
+                  <button
+                    className="btn ghost icon more"
+                    title="その他"
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      setMenu(m.id)
+                    }}
+                  >
+                    <Icon name="more" />
+                  </button>
+                  {menu === m.id && <RowMenu id={m.id} onClose={() => setMenu(null)} />}
+                </div>
+              ))}
+            </div>
           </div>
         </section>
       </div>

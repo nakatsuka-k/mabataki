@@ -55,7 +55,14 @@ interface State {
   set: (p: Partial<State>) => void
   notify: (text: string, err?: boolean) => void
   patchModel: (fn: (m: MbModel) => MbModel, opts?: { structural?: boolean }) => void
+  /** Undo / redo of model edits (slider drags within a moment count as one step). */
+  canUndo: boolean
+  canRedo: boolean
+  undo: () => void
+  redo: () => void
 }
+
+const hist = { id: null as string | null, past: [] as MbModel[], future: [] as MbModel[], last: 0 }
 
 export const player: { current: Player | null } = { current: null }
 // handle for scripted visual checks (MABATAKI_SHOT) and devtools
@@ -92,12 +99,40 @@ export const useApp = create<State>((set, get) => ({
       if (get().toast?.id === id) set({ toast: null })
     }, err ? 6000 : 2600)
   },
+  canUndo: false,
+  canRedo: false,
   patchModel: (fn, opts) => {
     const m = get().model
     if (!m) return
+    if (hist.id !== get().modelId) Object.assign(hist, { id: get().modelId, past: [], future: [], last: 0 })
+    const now = Date.now()
+    if (now - hist.last > 600) {
+      hist.past.push(m)
+      if (hist.past.length > 60) hist.past.shift()
+    }
+    hist.last = now
+    hist.future = []
     const next = fn(structuredClone(m))
-    next.updatedAt = Date.now()
-    set({ model: next, dirty: true })
+    next.updatedAt = now
+    set({ model: next, dirty: true, canUndo: true, canRedo: false })
     player.current?.refresh(next, !!opts?.structural)
+  },
+  undo: () => {
+    const m = get().model
+    if (!m || hist.id !== get().modelId || !hist.past.length) return
+    const prev = hist.past.pop()!
+    hist.future.push(m)
+    hist.last = 0
+    set({ model: prev, dirty: true, canUndo: hist.past.length > 0, canRedo: true })
+    player.current?.refresh(prev, true)
+  },
+  redo: () => {
+    const m = get().model
+    if (!m || hist.id !== get().modelId || !hist.future.length) return
+    const next = hist.future.pop()!
+    hist.past.push(m)
+    hist.last = 0
+    set({ model: next, dirty: true, canUndo: true, canRedo: hist.future.length > 0 })
+    player.current?.refresh(next, true)
   }
 }))

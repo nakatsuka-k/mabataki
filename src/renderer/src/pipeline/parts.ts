@@ -386,12 +386,50 @@ function lineStats(img: Img, m: Mask) {
  * still "base" (the upper, opaque part of the hair) that sits under the locks: when two locks swing apart, hair shows
  * in the gap, not a hole — the inner hair Live2D models keep under their swinging parts.
  */
+/** Strand lines and outlines inside `region` take the colour of the hair beside them (in place). */
+function flattenLines(img: Img, region: Mask, w: number, h: number) {
+  const n = w * h
+  const lum = (i: number) => img.data[i * 4] * 0.3 + img.data[i * 4 + 1] * 0.59 + img.data[i * 4 + 2] * 0.11
+  let sum = 0
+  let cnt = 0
+  for (let i = 0; i < n; i++) if (region[i]) (sum += lum(i)), cnt++
+  if (cnt < 50) return
+  const dark = new Uint8Array(n)
+  for (let i = 0; i < n; i++) dark[i] = region[i] && lum(i) < (sum / cnt) * 0.72 ? 1 : 0
+  const darkD = dilate(dark, w, h, 1)
+  const known = new Uint8Array(n)
+  for (let i = 0; i < n; i++) known[i] = !darkD[i] && img.data[i * 4 + 3] > 0 ? 1 : 0
+  for (let pass = 0; pass < 10; pass++) {
+    const prev = known.slice()
+    for (let i = 0; i < n; i++) {
+      if (prev[i] || !region[i]) continue
+      const x = i % w
+      let r = 0
+      let g = 0
+      let b = 0
+      let k = 0
+      for (const q of [x > 0 ? i - 1 : -1, x < w - 1 ? i + 1 : -1, i - w, i + w]) {
+        if (q < 0 || q >= n || !prev[q]) continue
+        r += img.data[q * 4]
+        g += img.data[q * 4 + 1]
+        b += img.data[q * 4 + 2]
+        k++
+      }
+      if (!k) continue
+      img.data[i * 4] = r / k
+      img.data[i * 4 + 1] = g / k
+      img.data[i * 4 + 2] = b / k
+      known[i] = 1
+    }
+  }
+}
+
 function splitLocks(
   img: Img,
   locks0: Lock[],
   w: number,
   h: number,
-  zones?: { seed: (x: number, y: number) => number }
+  zones?: { seed: (x: number, y: number) => number; sideBaseY?: number }
 ): { parts: { img: Img; lock: Lock; zone: number }[]; base: Img } {
   const n = w * h
   let locks = locks0
@@ -515,6 +553,41 @@ function splitLocks(
         if (o >= 0) owner[i] = o
       }
   }
+  // slivers (a strand tip or a bit of outline cut off from its lock) would swing on their own and float free of
+  // the hair: they join the lock they touch most
+  {
+    locks = [...locks]
+    const area = new Int32Array(locks.length)
+    for (let i = 0; i < n; i++) if (owner[i] >= 0) area[owner[i]]++
+    const small = (li: number) => area[li] > 0 && area[li] < n * 0.0025
+    for (let li = 0; li < locks.length; li++) {
+      if (!small(li)) continue
+      const touch = new Map<number, number>()
+      for (let i = 0; i < n; i++) {
+        if (owner[i] !== li) continue
+        const x = i % w
+        for (const q of [x > 0 ? i - 1 : -1, x < w - 1 ? i + 1 : -1, i - w, i + w]) {
+          if (q < 0 || q >= n) continue
+          const o = owner[q]
+          if (o >= 0 && o !== li && !small(o)) touch.set(o, (touch.get(o) ?? 0) + 1)
+        }
+      }
+      let to = [...touch.entries()].sort((a, b) => b[1] - a[1])[0]?.[0]
+      if (to == null) {
+        let bd = Infinity
+        locks.forEach((c, k) => {
+          if (k === li || small(k) || !area[k]) return
+          const d = Math.abs(c.anchorX - locks[li].anchorX) + (lockZone[k] === lockZone[li] ? 0 : w)
+          if (d < bd) (bd = d), (to = k)
+        })
+      }
+      if (to == null) continue
+      for (let i = 0; i < n; i++) if (owner[i] === li) owner[i] = to
+      area[to] += area[li]
+      area[li] = 0
+      locks[to] = { ...locks[to], tipY: Math.max(locks[to].tipY, locks[li].tipY), lx: Math.min(locks[to].lx, locks[li].lx), rx: Math.max(locks[to].rx, locks[li].rx) }
+    }
+  }
   const imgs = locks.map((_, li) => {
     const mine = new Uint8Array(n)
     for (let i = 0; i < n; i++) if (owner[i] === li) mine[i] = 1
@@ -528,21 +601,56 @@ function splitLocks(
     }
     return out
   })
-  // still base: opaque interior of the upper part of each lock (fading out half way down), so gaps fill with hair
-  // but no second set of tips is left behind
-  const inner = erode(alphaMask(img, 250), w, h, 1)
+  // still base: opaque interior of the upper part of each lock, so gaps fill with hair when the locks swing. Only
+  // flat hair colour: strand lines and outlines left in it would stay behind as a ghost of the lock. Bangs keep it
+  // down to half their length (the forehead must not show through); side locks hang beside the body, where a still
+  // copy would show next to the swinging lock, so theirs ends just below the root.
+  const inner = erode(alphaMask(img, 250), w, h, 2)
   const base = makeImg(w, h)
+  const want = new Float32Array(n)
   for (let i = 0; i < n; i++) {
     if (!inner[i] || owner[i] < 0) continue
     const c = locks[owner[i]]
     const y = (i / w) | 0
     const len = Math.max(20, c.tipY - c.root.y)
     const t = (y - c.root.y) / len
-    const a = t < 0.4 ? 1 : t > 0.65 ? 0 : 1 - (t - 0.4) / 0.25
-    if (a <= 0) continue
-    base.data.set(img.data.subarray(i * 4, i * 4 + 3), i * 4)
-    base.data[i * 4 + 3] = Math.round(255 * a)
+    if (lockZone[owner[i]] === 0 || zones?.sideBaseY == null) want[i] = t < 0.4 ? 1 : t > 0.65 ? 0 : 1 - (t - 0.4) / 0.25
+    else want[i] = Math.min(1, Math.max(0, (zones.sideBaseY - y) / 24))
   }
+  const darkM = new Uint8Array(n)
+  for (let i = 0; i < n; i++) darkM[i] = lum[i] < st.mean * 0.72 ? 1 : 0
+  const darkD = dilate(darkM, w, h, 1)
+  const known = new Uint8Array(n)
+  for (let i = 0; i < n; i++)
+    if (want[i] > 0 && !darkD[i]) {
+      known[i] = 1
+      base.data.set(img.data.subarray(i * 4, i * 4 + 3), i * 4)
+    }
+  // lines take the colour of the hair beside them
+  for (let pass = 0; pass < 8; pass++) {
+    const prev = known.slice()
+    for (let i = 0; i < n; i++) {
+      if (prev[i] || want[i] <= 0) continue
+      const x = i % w
+      let r = 0
+      let g = 0
+      let b = 0
+      let k = 0
+      for (const q of [x > 0 ? i - 1 : -1, x < w - 1 ? i + 1 : -1, i - w, i + w]) {
+        if (q < 0 || q >= n || !prev[q]) continue
+        r += base.data[q * 4]
+        g += base.data[q * 4 + 1]
+        b += base.data[q * 4 + 2]
+        k++
+      }
+      if (!k) continue
+      base.data[i * 4] = r / k
+      base.data[i * 4 + 1] = g / k
+      base.data[i * 4 + 2] = b / k
+      known[i] = 1
+    }
+  }
+  for (let i = 0; i < n; i++) if (known[i]) base.data[i * 4 + 3] = Math.round(255 * want[i])
   return { parts: imgs.map((img, i) => ({ img, lock: locks[i], zone: lockZone[i] })), base }
 }
 
@@ -1019,6 +1127,40 @@ export async function buildFromParts(input: PartsInput, progress: Progress = () 
     }
   }
 
+  // thin strands of the back hair lying right under the front locks are those locks drawn a second time: when a lock
+  // swings, its twin stays behind as a loose strand and a doubled outline. The body of the back hair stays.
+  if (back && front) {
+    const r = Math.max(4, Math.round(faceW * 0.035))
+    const thick = dilate(erode(alphaMask(back, 128), w, h, r), w, h, r + 2)
+    const cover = dilate(alphaMask(front, 128), w, h, 2)
+    // whole strands go: one cut at the edge of the lock would leave its free end floating beside it
+    const thin = new Uint8Array(n)
+    for (let i = 0; i < n; i++) thin[i] = back.data[i * 4 + 3] && !thick[i] ? 1 : 0
+    const cc = components(thin, w, h)
+    const under = new Float64Array(cc.comps.length + 2)
+    for (let i = 0; i < n; i++) if (thin[i] && cover[i]) under[cc.labels[i]]++
+    const twin = new Set(cc.comps.filter((c) => under[c.label] >= c.area * 0.6).map((c) => c.label))
+    let cut = 0
+    for (let i = 0; i < n; i++) {
+      // a strand mostly out in the open is real back hair and stays whole
+      if (!thin[i] || !twin.has(cc.labels[i])) continue
+      back.data[i * 4 + 3] = 0
+      cut++
+    }
+    // thicker copies (a curl drawn again under the lock) end in tips that poke out past the lock once it swings:
+    // under the locks the back hair keeps only its broad mass, as plain hair colour without strand lines
+    const r2 = Math.max(6, Math.round(faceW * 0.07))
+    const broad = dilate(erode(alphaMask(back, 128), w, h, r2), w, h, r2 + 2)
+    for (let i = 0; i < n; i++) {
+      if (!back.data[i * 4 + 3] || broad[i] || !cover[i]) continue
+      back.data[i * 4 + 3] = 0
+      cut++
+    }
+    const deep = erode(alphaMask(front, 200), w, h, 2)
+    for (let i = 0; i < n; i++) deep[i] = deep[i] && back.data[i * 4 + 3] ? 1 : 0
+    flattenLines(back, deep, w, h)
+    if (cut > n * 0.0005) notes.push(`back-twins:${cut}`)
+  }
   const out: BuiltLayer[] = []
   let hairBottom = chinY
   if (back) {
@@ -1115,7 +1257,8 @@ export async function buildFromParts(input: PartsInput, progress: Progress = () 
             if (d < faceW * 0.45 && y > eyeLine - lowerH * 0.7 && y < eyeLine - lowerH * 0.1) return 0
             if (d > faceW * 0.8 && y > eyeLine - lowerH * 0.9) return x < faceCx ? 1 : 2
             return -1
-          }
+          },
+          sideBaseY: eyeLine + lowerH * 0.35
         })
         const bl = make('前髪（土台）', 'hairFront', base, 0.3, {
           clump: { root: { x: faceCx, y: rootAt(faceCx) }, tip: { x: faceCx, y: bb.y + bb.h }, kind: 'base' }
@@ -1123,12 +1266,15 @@ export async function buildFromParts(input: PartsInput, progress: Progress = () 
         if (bl) out.push(bl)
         // side locks first, then the bangs from the outside in (the centre bang ends on top)
         const order = locks.map((p, i) => ({ p, i, d: Math.abs(p.lock.anchorX - faceCx) })).sort((a, b) => b.d - a.d)
-        for (const { p, i } of order) {
+        const num = { bangs: 0, side: 0 }
+        for (const { p } of order) {
+          if (!p.img.data.some((v, k) => k % 4 === 3 && v > 0)) continue
           const kind = p.zone === 0 ? 'bangs' : 'side'
+          const no = ++num[kind]
           // side locks hang from the temples; one depth for every front lock (their crown parts are rigid and
           // must not slide against each other)
           const root = kind === 'side' ? { x: p.lock.anchorX, y: rootAt(p.lock.anchorX) } : p.lock.root
-          const l = make(kind === 'side' ? `横髪 ${i + 1}` : `前髪 ${i + 1}`, 'hairFront', p.img, 0.3, {
+          const l = make(kind === 'side' ? `横髪 ${no}` : `前髪 ${no}`, 'hairFront', p.img, 0.3, {
             clump: { root, tip: { x: p.lock.anchorX, y: p.lock.tipY }, kind, k: p.lock.k }
           })
           if (l) out.push(l)

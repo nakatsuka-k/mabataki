@@ -132,7 +132,10 @@ function ExportMenu({ onClose }: { onClose: () => void }) {
 }
 
 export default function Studio() {
-  const { model, mode, set, dirty, paletteOpen, activeExpr } = useApp()
+  const { model, mode, set, dirty, paletteOpen, activeExpr, canUndo, canRedo, undo, redo, platform } = useApp()
+  const mod = platform === 'darwin' ? '⌘' : 'Ctrl+'
+  const modelId = useApp((s) => s.modelId)
+  useEffect(() => useApp.setState({ canUndo: false, canRedo: false }), [modelId])
   const [exportOpen, setExportOpen] = useState(false)
   const nameRef = useRef<HTMLInputElement>(null)
 
@@ -165,6 +168,17 @@ export default function Studio() {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault()
         set({ paletteOpen: true })
+        return
+      }
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
+        e.preventDefault()
+        if (e.shiftKey) useApp.getState().redo()
+        else useApp.getState().undo()
+        return
+      }
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'y') {
+        e.preventDefault()
+        useApp.getState().redo()
         return
       }
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
@@ -223,8 +237,20 @@ export default function Studio() {
           onFocus={(e) => (e.target.style.borderColor = '')}
           onChange={(e) => useApp.getState().patchModel((m) => ({ ...m, name: e.target.value }))}
         />
-        <span className="muted mono" style={{ fontSize: 11 }}>
-          {dirty ? '未保存' : '保存済み'}
+        <div className="row nodrag" style={{ gap: 2 }}>
+          <button className="btn ghost icon" title={`元に戻す（${mod}Z）`} disabled={!canUndo} onClick={undo}>
+            <Icon name="undo" />
+          </button>
+          <button className="btn ghost icon" title={`やり直す（${mod}⇧Z）`} disabled={!canRedo} onClick={redo}>
+            <Icon name="redo" />
+          </button>
+        </div>
+        <span className={`savestate ${dirty ? 'dirty' : ''}`}>
+          {dirty ? '未保存' : (
+            <>
+              <Icon name="check" size={12} stroke={2.2} /> 保存済み
+            </>
+          )}
         </span>
         <div className="spacer" />
         <div className="nodrag">

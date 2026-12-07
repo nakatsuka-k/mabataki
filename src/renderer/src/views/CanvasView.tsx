@@ -80,6 +80,13 @@ export default function CanvasView() {
     return () => el.removeEventListener('wheel', onWheel)
   }, [])
 
+  const zoomBy = (f: number) => {
+    const p = player.current
+    if (!p) return
+    p.userZoom = f === 0 ? 1 : Math.min(8, Math.max(0.2, p.userZoom * f))
+    setZoomPct(Math.round(p.userZoom * 100))
+  }
+
   const panRef = useRef<{ x: number; y: number } | null>(null)
   const dragHandle = useRef<HandleKey | null>(null)
 
@@ -197,9 +204,15 @@ export default function CanvasView() {
           <button className="btn ghost icon" title="全体を表示" onClick={fit}>
             <Icon name="fit" />
           </button>
-          <span className="mono muted" style={{ fontSize: 11, padding: '0 6px', minWidth: 42 }}>
+          <button className="btn ghost icon" title="縮小" onClick={() => zoomBy(1 / 1.25)}>
+            <Icon name="zoomOut" />
+          </button>
+          <button className="btn ghost zoomval mono" title="100% に戻す" onClick={() => zoomBy(0)}>
             {zoomPct}%
-          </span>
+          </button>
+          <button className="btn ghost icon" title="拡大" onClick={() => zoomBy(1.25)}>
+            <Icon name="zoomIn" />
+          </button>
         </div>
         <div className="glass" style={{ gap: 4, padding: '4px 5px' }}>
           {BGS.map(([k, c, label]) => (
@@ -207,7 +220,8 @@ export default function CanvasView() {
           ))}
         </div>
         <div className="glass">
-          <button className={`btn ghost ${showRig ? 'on' : ''}`} style={showRig ? { color: 'var(--accent-hi)' } : undefined} onClick={() => set({ showRig: !showRig })}>
+          <button className={`btn ghost ${showRig ? 'on' : ''}`} title="顔の中心・目の高さなどの基準点を表示して調整" style={showRig ? { color: 'var(--accent-hi)' } : undefined} onClick={() => set({ showRig: !showRig })}>
+            <Icon name="crosshair" size={15} />
             基準点
           </button>
         </div>
