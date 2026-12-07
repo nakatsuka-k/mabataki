@@ -75,6 +75,56 @@ export function partPrompt(part: string, key: KeyColour): string {
         'collar complete. Everything ' +
         `kept stays exactly the same position, shape, colour and lines. ${rules}`
       )
+    // ---- one complete drawing per layer (nothing is cut out of another part afterwards) ----
+    case 'hairBangs':
+      // asked as an edit (keep this, paint the rest): image models isolate a piece far more reliably that way
+      return (
+        'Edit this exact image: keep ONLY the bangs over the forehead and the hair on top of the head down to the temples, ' +
+        `exactly as they are. Paint everything else ${bg}: the face, skin, ears, the locks of hair that hang down beside the face ` +
+        'below the ears, the long back hair, the body, clothes and the background. Where a ribbon, clip, hat or animal ear covered ' +
+        'part of the kept hair, complete the hair underneath in the same style, so the kept hair is one whole piece with its full ' +
+        'outline. Do not move, redraw or restyle the kept hair.'
+      )
+    case 'hairSideL':
+    case 'hairSideR': {
+      const s = part === 'hairSideL' ? 'LEFT' : 'RIGHT'
+      return (
+        `Edit this exact image: keep ONLY the lock or locks of hair that hang down beside the face on the ${s} side of the ` +
+        `image (the viewer's ${s.toLowerCase()}), in front of the ear and cheek, from the temple down to their tips, exactly as ` +
+        `they are. Paint everything else ${bg}: the face, skin, ears, the bangs, the hair on top of the head, the back hair ` +
+        'behind the head and shoulders, all hair on the other side, the body, clothes and the background. Where a hand, a ribbon ' +
+        'or other hair covered part of the kept lock, complete the lock underneath in the same style, so it is one whole piece ' +
+        `with its full outline. If there is no such lock on that side, paint the whole image ${bg}. Do not move or redraw it.`
+      )
+    }
+    case 'upperBody':
+      return (
+        'Edit this exact image: keep ONLY the neck and the upper body with the upper clothes at their whole length, down to ' +
+        `their own hem (a jacket or hoodie that reaches the hips stays complete). Paint ${bg} over: the whole head (extend ` +
+        'the neck a little above the chin instead, exactly as wide as the visible neck, with a rounded top), both arms and ' +
+        'both hands with their sleeves from the shoulder seam down, and everything below the hem of the upper clothes (skirt, ' +
+        'trousers, legs, shoes) and the background. Where the arms or hands covered the torso, draw the clothes underneath ' +
+        'with the same detail; each shoulder ends in a natural rounded line at the sleeve seam. Do not move or restyle anything kept.'
+      )
+    case 'lowerBody':
+      return (
+        'The image is a character with no hair. Keep ONLY the lower body: from the waist down (hips, skirt or trousers, legs, ' +
+        'socks, shoes). Remove the head, the neck, the upper body above the waist and both arms and hands, and paint background ' +
+        'there. Where the arms, the hands or the hem of the upper clothes covered the lower body, draw what is underneath. ' +
+        'Continue the lower body upward a little above the waist, with the waistband or the top of the skirt fully drawn, so it ' +
+        `fits under the upper body. Everything kept stays exactly the same position, size, shape, colour and lines. ${rules}`
+      )
+    case 'armL':
+    case 'armR': {
+      const s = part === 'armL' ? 'LEFT' : 'RIGHT'
+      return (
+        `Edit this exact image: keep ONLY the arm on the ${s} side of the image (the viewer's ${s.toLowerCase()}) with its ` +
+        `sleeve and its hand, from the shoulder seam to the fingertips, exactly as it is. Paint everything else ${bg}: the ` +
+        'head, neck, torso, the other arm and hand, the hips, legs and the background. Where the body, hair or the other hand ' +
+        'covered part of the kept arm, complete the arm underneath in the same style, so it is one whole piece with its full ' +
+        'outline. Do not move, rotate or redraw the arm.'
+      )
+    }
     case 'bodyNoArms':
       // the torso behind the arms, so the arms can be their own layers and swing (the hidden side of the body is drawn,
       // not smeared): the arms are then the difference to the regular body

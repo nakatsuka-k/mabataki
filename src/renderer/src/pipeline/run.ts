@@ -234,15 +234,21 @@ export async function runPipeline(file: Blob, opts: RunOptions, cb: RunCallbacks
   const imageJobs: { id: StepId; kind: string; expr?: string; src: string; extra?: string[] }[] = []
   if (usingParts) {
     imageJobs.push(
-      { id: 'hairParts', kind: 'part:hairFront', expr: prep.key, src: aiB64, extra: [editSrc] },
+      // every layer is its own complete drawing: bangs, each side lock, the back hair, the upper and the lower body,
+      // each arm (nothing is cut out of another part afterwards)
+      { id: 'hairParts', kind: 'part:hairBangs', expr: prep.key, src: aiB64 },
+      { id: 'hairParts', kind: 'part:hairSideL', expr: prep.key, src: aiB64 },
+      { id: 'hairParts', kind: 'part:hairSideR', expr: prep.key, src: aiB64 },
       { id: 'hairParts', kind: 'part:hairBack', expr: prep.key, src: aiB64, extra: [editSrc] },
+      { id: 'hairParts', kind: 'part:upperBody', expr: prep.key, src: editSrc },
+      { id: 'hairParts', kind: 'part:lowerBody', expr: prep.key, src: editSrc },
+      { id: 'hairParts', kind: 'part:armL', expr: prep.key, src: editSrc },
+      { id: 'hairParts', kind: 'part:armR', expr: prep.key, src: editSrc },
+      // the front hair and the body as one piece each: the fallback when the pieces above do not fit together
+      { id: 'hairParts', kind: 'part:hairFront', expr: prep.key, src: aiB64, extra: [editSrc] },
       { id: 'hairParts', kind: 'part:body', expr: prep.key, src: editSrc },
-      // the body without its arms: the arms become their own layers that swing from the shoulders
-      { id: 'hairParts', kind: 'part:bodyNoArms', expr: prep.key, src: editSrc },
       // head wear on its own: asked as an edit of the illustration (keep it, paint the rest)
       { id: 'hairParts', kind: 'part:accessories', expr: prep.key, src: aiB64 },
-      // a second front hair, kept from the illustration (the better fitting one is used)
-      { id: 'hairParts', kind: 'part:hairFrontAlt', expr: prep.key, src: aiB64 },
       // where the illustration really has hair (drawn hair is kept inside it)
       { id: 'hairParts', kind: 'partmapOrig', src: aiB64 }
     )
@@ -305,9 +311,17 @@ export async function runPipeline(file: Blob, opts: RunOptions, cb: RunCallbacks
   // a drawn part that lies mostly outside where the illustration has it (invented hair, a gap over the crown)
   // is drawn once more; each part keeps whichever drawing fits better
   if (usingParts) {
-    const quality = partQuality
-    const NAMES: Record<string, string> = { front: 'hairFront', back: 'hairBack', body: 'body', acc: 'accessories', arms: 'bodyNoArms' }
-    const label: Record<string, string> = { front: '前髪', back: '後ろ髪', body: '体', acc: '頭の飾り', arms: '腕なしの体' }
+    // whole drawings must also lie almost entirely where the illustration has them (they are not trimmed)
+    const quality = (nt: string[]) => {
+      const q = partQuality(nt)
+      for (const x of nt.filter((y) => y.startsWith('qw:'))) {
+        const [, k, v] = x.split(':')
+        if (Number(v) < 0.93) q[k] = Math.min(q[k] ?? 1, Number(v) - 0.2)
+      }
+      return q
+    }
+    const NAMES: Record<string, string> = { front: 'hairFront', back: 'hairBack', body: 'body', acc: 'accessories', arms: 'bodyNoArms', bangs: 'hairBangs', sideL: 'hairSideL', sideR: 'hairSideR', upper: 'upperBody', lower: 'lowerBody', armL: 'armL', armR: 'armR' }
+    const label: Record<string, string> = { front: '前髪', back: '後ろ髪', body: '体', acc: '頭の飾り', arms: '腕なしの体', bangs: '前髪', sideL: '左の横髪', sideR: '右の横髪', upper: '上半身', lower: '下半身', armL: '左腕', armR: '右腕' }
     // up to two rounds: image models now and then draw a whole different picture for a part
     for (let round = 0; round < 2; round++) {
       const q1 = quality(res.notes)
@@ -411,7 +425,13 @@ export const REDRAWABLE: { kind: string; label: string; q: string }[] = [
   { kind: 'hairFront', label: '前髪・横髪', q: 'front' },
   { kind: 'hairBack', label: '後ろ髪', q: 'back' },
   { kind: 'body', label: '首から下', q: 'body' },
-  { kind: 'bodyNoArms', label: '腕なしの体', q: 'arms' },
+  { kind: 'hairBangs', label: '前髪', q: 'bangs' },
+  { kind: 'hairSideL', label: '左の横髪', q: 'sideL' },
+  { kind: 'hairSideR', label: '右の横髪', q: 'sideR' },
+  { kind: 'upperBody', label: '上半身', q: 'upper' },
+  { kind: 'lowerBody', label: '下半身', q: 'lower' },
+  { kind: 'armL', label: '左腕', q: 'armL' },
+  { kind: 'armR', label: '右腕', q: 'armR' },
   { kind: 'accessories', label: '頭の飾り', q: 'acc' }
 ]
 
@@ -440,7 +460,7 @@ export function buildGen(g: Gen, onProgress?: (p: number) => void) {
       expressions: g.expressions,
       analysis: g.analysis,
       parts: B.nohair
-        ? { key: g.key, nohair: B.nohair, hairFront: B.hairFront, hairBack: B.hairBack, body: B.body, bodyNoArms: B.bodyNoArms, partmapOrig: B.partmapOrig, accessories: B.accessories, hairFrontAlt: B.hairFrontAlt }
+        ? { key: g.key, nohair: B.nohair, hairFront: B.hairFront, hairBack: B.hairBack, body: B.body, bodyNoArms: B.bodyNoArms, hairBangs: B.hairBangs, hairSideL: B.hairSideL, hairSideR: B.hairSideR, upperBody: B.upperBody, lowerBody: B.lowerBody, armL: B.armL, armR: B.armR, partmapOrig: B.partmapOrig, accessories: B.accessories, hairFrontAlt: B.hairFrontAlt }
         : undefined
     },
     (_s, p) => onProgress?.(p)
@@ -458,12 +478,12 @@ export async function drawPart(g: Gen, kind: string) {
   const nohair = g.blobs.nohair ? await blobToB64(g.blobs.nohair) : ai
   const r = await withRetry(() =>
     window.mb.ai.edit(
-      kind === 'body' || kind === 'bodyNoArms' ? nohair : ai,
+      ['body', 'bodyNoArms', 'upperBody', 'lowerBody', 'armL', 'armR'].includes(kind) ? nohair : ai,
       'image/png',
       `part:${kind === 'hairFrontAlt' ? 'hairFrontKeep' : kind}`,
       g.key,
       g.aspect,
-      kind === 'hairFront' || kind === 'hairBack' ? [nohair] : undefined
+      ['hairFront', 'hairBack'].includes(kind) ? [nohair] : undefined
     )
   )
   return b64ToBlob(r.data, r.mime)

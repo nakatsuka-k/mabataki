@@ -50,6 +50,14 @@ export interface PartsInput extends Omit<BuildInput, 'original'> {
   body?: Img
   /** The body without its arms (the torso behind them drawn in): the arms become their own layers. */
   bodyNoArms?: Img
+  /** One complete drawing per layer: the bangs, each side lock, the upper and the lower body, each arm. */
+  hairBangs?: Img
+  hairSideL?: Img
+  hairSideR?: Img
+  upperBody?: Img
+  lowerBody?: Img
+  armL?: Img
+  armR?: Img
   /** Part map of the illustration itself: drawn hair is kept inside the hair it shows (image models invent strands). */
   partmapOrig?: Img
   /** Things worn in the hair or on the head (ribbons, clips, hats, animal ears), drawn alone. */
@@ -434,6 +442,35 @@ function flattenLines(img: Img, region: Mask, w: number, h: number, r = 8, shade
   }
 }
 
+/** Drops whole pieces of a drawing that lie mostly outside `allow` (never cuts through a piece). */
+function dropOutside(img: Img, allow: Mask, minInside = 0.3) {
+  const m = alphaMask(img, 24)
+  const cc = components(m, img.w, img.h)
+  const inside = new Float64Array(cc.comps.length + 2)
+  for (let i = 0; i < m.length; i++) if (m[i] && allow[i]) inside[cc.labels[i]]++
+  const drop = new Set(cc.comps.filter((c) => inside[c.label] < c.area * minInside).map((c) => c.label))
+  if (!drop.size) return 0
+  let k = 0
+  for (let i = 0; i < m.length; i++) if (m[i] && drop.has(cc.labels[i])) (img.data[i * 4 + 3] = 0), k++
+  return k
+}
+
+/** Alpha-over of several layers into one image of the same size. */
+function overAll(w: number, h: number, imgs: Img[]): Img {
+  const o = makeImg(w, h)
+  for (const s of imgs)
+    for (let i = 0; i < w * h; i++) {
+      const j = i * 4
+      const a = s.data[j + 3] / 255
+      if (!a) continue
+      const da = o.data[j + 3] / 255
+      const oa = a + da * (1 - a)
+      for (let c = 0; c < 3; c++) o.data[j + c] = (s.data[j + c] * a + o.data[j + c] * da * (1 - a)) / oa
+      o.data[j + 3] = oa * 255
+    }
+  return o
+}
+
 function splitLocks(
   img: Img,
   locks0: Lock[],
@@ -770,14 +807,90 @@ export async function buildFromParts(input: PartsInput, progress: Progress = () 
     if (cv) (applyCurves(P, cv), into.push(`tone:${name}`))
   }
   if (back) toneHair(back, 'back', notes)
+  // ---- one complete drawing per layer: the bangs and each side lock as drawn, never cut out of one another ----
+  let locksDrawn: { img: Img; kind: 'bangs' | 'side'; side?: 'L' | 'R' }[] | null = null
+  if (input.hairBangs) {
+    const inHair = hairO ? dilate(hairO, w, h, Math.max(6, Math.round(w * 0.012))) : null
+    const reg = (src: Img, name: string) => {
+      const img = registerPart(O, src, input.key, refO, undefined, notes, name, true)
+      if (inHair) dropOutside(img, inHair, 0.5)
+      const m = alphaMask(img, 128)
+      const a = count(m)
+      // (an empty side lock is fine: the character may have none; empty bangs are a failed drawing)
+      if (a < n * 0.0012) return (name === 'bangs' && notes.push('qw:bangs:0'), null)
+      if (inHair) {
+        let k = 0
+        for (let i = 0; i < n; i++) if (m[i] && inHair[i]) k++
+        notes.push(`q:${name}:${(k / a).toFixed(2)}`)
+        if (k / a < 0.8) return null
+      }
+      toneHair(img, name, notes)
+      return img
+    }
+    // the whole front hair in one drawing: what the pieces are checked against, and the fallback (still uncut)
+    let F: Img | null = null
+    if (input.hairFront) {
+      F = registerPart(O, input.hairFront, input.key, refO, hairWhere(false), notes, 'front', true)
+      if (inHair) dropOutside(F, inHair, 0.5)
+      toneHair(F, 'front', notes)
+    }
+    const bangs = reg(input.hairBangs, 'bangs')
+    if (bangs) {
+      locksDrawn = [{ img: bangs, kind: 'bangs' }]
+      for (const [src, sd] of [
+        [input.hairSideL, 'L'],
+        [input.hairSideR, 'R']
+      ] as const) {
+        if (!src) continue
+        const im = reg(src, `side${sd}`)
+        if (!im) continue
+        // a side lock lies on its own side of the face
+        const bb = bbox(alphaMask(im, 128), w, h)
+        if (!bb || (sd === 'L' ? bb.x + bb.w / 2 > faceCx - faceW * 0.15 : bb.x + bb.w / 2 < faceCx + faceW * 0.15)) continue
+        locksDrawn.push({ img: im, kind: 'side', side: sd })
+      }
+      // a side lock the bangs drawing already holds would be there twice
+      const bm = alphaMask(bangs, 128)
+      locksDrawn = locksDrawn.filter((l) => {
+        if (l.kind !== 'side') return true
+        const m = alphaMask(l.img, 128)
+        let k = 0
+        let a = 0
+        for (let i = 0; i < n; i++) if (m[i]) (a++, bm[i] && k++)
+        return k < a * 0.5
+      })
+      front = overAll(w, h, [...locksDrawn.filter((l) => l.kind === 'side').map((l) => l.img), bangs])
+      // together the pieces must be the front hair (no lock missing)
+      if (F) {
+        const fm = alphaMask(F, 128)
+        const um = alphaMask(front, 64)
+        let k = 0
+        let a = 0
+        for (let i = 0; i < n; i++) if (fm[i]) (a++, um[i] && k++)
+        notes.push(`locks-cover:${(a ? k / a : 0).toFixed(2)}`)
+        if (a && k / a < 0.85) locksDrawn = null
+      }
+      if (locksDrawn) notes.push(`locks-drawn:${locksDrawn.length}`)
+    }
+    // pieces that do not fit together: the front hair stays one whole drawing (one lock), never cut apart
+    if (!locksDrawn && F) {
+      locksDrawn = [{ img: F, kind: 'bangs' }]
+      front = F
+      notes.push('locks-whole')
+    }
+  }
+  // new builds: every layer stays a whole drawing (pieces when they fit, else one piece per part); never cut
+  const complete = !!input.hairBangs
   {
     // front hair candidates (drawn alone / kept from the illustration): the one that lies where the illustration's
     // hair is, covers the crown and matches its colours wins
     const cands: { img: Img; notes: string[]; tag: string; score: number }[] = []
-    for (const [src, tag] of [
-      [input.hairFront, 'draw'],
-      [input.hairFrontAlt, 'keep']
-    ] as const) {
+    for (const [src, tag] of (complete
+      ? []
+      : [
+          [input.hairFront, 'draw'],
+          [input.hairFrontAlt, 'keep']
+        ]) as [Img | undefined, string][]) {
       if (!src) continue
       const nt: string[] = []
       const img = registerPart(O, src, input.key, refO, hairWhere(false), nt, 'front', true)
@@ -883,12 +996,49 @@ export async function buildFromParts(input: PartsInput, progress: Progress = () 
       img.data[j + 2] = lb / ln
     }
   }
-  if (hairO) {
+  // a whole drawing is used whole when it lies where the illustration has it (share inside >= 0.93); one that does
+  // not (invented long hair, hair over the face) is drawn again by the app, and only as a last resort trimmed
+  const wholeShare = (img: Img, allow: Mask) => {
+    const m = alphaMask(img, 128)
+    let k = 0
+    let a = 0
+    for (let i = 0; i < n; i++) if (m[i]) (a++, allow[i] && k++)
+    return a ? k / a : 1
+  }
+  let frontBad = false
+  let backBad = false
+  if (hairO && complete) {
+    const pad = Math.max(6, Math.round(w * 0.012))
+    if (back) {
+      const allowB = or(dilate(hairO, w, h, pad), Nm)
+      dropOutside(back, allowB, 0.5)
+      // behind the character anything goes (it is hidden); what counts is hair showing where the illustration has none
+      const bm = alphaMask(back, 128)
+      const hid = erode(Nm, w, h, 2)
+      const fm = front ? alphaMask(front, 128) : new Uint8Array(n)
+      const okZ = dilate(hairO, w, h, pad)
+      let extra = 0
+      for (let i = 0; i < n; i++) if (bm[i] && !okZ[i] && !hid[i] && !fm[i]) extra++
+      const q = 1 - extra / Math.max(1, count(hairO))
+      notes.push(`qw:back:${q.toFixed(2)}`)
+      backBad = q < 0.95
+    }
+    if (front) {
+      const q = wholeShare(front, dilate(hairO, w, h, pad))
+      notes.push(`qw:front:${q.toFixed(2)}`)
+      frontBad = q < 0.93
+    }
+  }
+  if (hairO && (!complete || frontBad || backBad)) {
+    if (complete) notes.push(`trimmed:${[frontBad && 'front', backBad && 'back'].filter(Boolean).join(',')}`)
     {
       const hairZone = dilate(close(hairO, w, h, 3), w, h, Math.max(4, Math.round(w * 0.006)))
-      if (front) clip(front, hairZone)
+      if (front && (!complete || frontBad)) {
+        clip(front, hairZone)
+        if (locksDrawn) for (const l of locksDrawn) clip(l.img, hairZone)
+      }
       // back hair may also sit behind the character (that is where it is drawn in), never out in the open
-      if (back) {
+      if (back && (!complete || backBad)) {
         // the back hair is drawn a little wider than the illustration's hair; where it is the outermost hair its
         // outline must be the illustration's, or a second contour shows around the character
         const z = dilate(hairO, w, h, 2)
@@ -992,7 +1142,7 @@ export async function buildFromParts(input: PartsInput, progress: Progress = () 
   // hair the illustration shows but no drawn part covers (the model drew twin tails thinner, or a lock in a
   // different place) would open a hole where the illustration had hair: take those pixels from the illustration
   // itself. Over the hairless character they go on the front hair, elsewhere on the back hair.
-  if (hairO && fgO && (front || back)) {
+  if (hairO && fgO && (front || back) && !complete) {
     const fa = front ? alphaMask(front, 128) : new Uint8Array(n)
     const ba = back ? alphaMask(back, 128) : new Uint8Array(n)
     const nIn = erode(Nm, w, h, 2)
@@ -1061,12 +1211,173 @@ export async function buildFromParts(input: PartsInput, progress: Progress = () 
     return { meta: { id: `${role}-${seq++}`, name, role, group: role === 'body' ? 'body' : 'head', rect: cut.rect, depth, visible: true, opacity: 1, ...extra }, img: cut.img }
   }
   /**
+   * The body from one complete drawing per layer (upper body, lower body, each arm): nothing is cut. Used when the
+   * pieces fit together into the body the illustration shows; otherwise null.
+   */
+  const wholeBody = (): BuiltLayer[] | null => {
+    if (!input.upperBody || !input.lowerBody || !B) return null
+    const allow = dilate(Nm, w, h, 4)
+    const reg = (src: Img | undefined, name: string) => {
+      if (!src) return null
+      const img = registerPart(O, src, input.key, refN, undefined, notes, name, true)
+      dropOutside(img, allow, 0.5)
+      const m = alphaMask(img, 128)
+      const a = count(m)
+      if (a < n * 0.002) return null
+      let k = 0
+      for (let i = 0; i < n; i++) if (m[i] && allow[i]) k++
+      notes.push(`q:${name}:${(k / a).toFixed(2)}`, `qw:${name}:${Math.min(1, (k / a - 0.9) / 0.1 * 0.07 + 0.93).toFixed(2)}`)
+      return k / a >= 0.9 ? img : null
+    }
+    const U = reg(input.upperBody, 'upper')
+    const Lo = reg(input.lowerBody, 'lower')
+    if (!U || !Lo) return (notes.push('whole-body-skip:fit'), null)
+    // no head on the upper body (the neck stays a narrow column)
+    {
+      const bm = alphaMask(B, 128)
+      const row = Math.min(h - 1, Math.round(chinY + lowerH * 0.2))
+      let nl = -1
+      let nr = -1
+      for (let x = Math.round(faceCx - faceW * 0.4); x <= Math.round(faceCx + faceW * 0.4); x++) {
+        if (x < 0 || x >= w || !bm[row * w + x]) continue
+        if (nl < 0) nl = x
+        nr = x
+      }
+      const um = alphaMask(U, 24)
+      for (let y = 0; y < Math.min(h, Math.round(chinY)); y++)
+        for (let x = 0; x < w; x++) if (um[y * w + x] && (y < eyeLine || nl < 0 || x < nl - 3 || x > nr + 3)) U.data[(y * w + x) * 4 + 3] = 0
+      // the neck must be there (under the chin the back hair would show through)
+      if (nl >= 0) {
+        let k = 0
+        let a = 0
+        for (let y = Math.round(chinY - lowerH * 0.1); y < Math.round(chinY + lowerH * 0.35); y++)
+          for (let x = nl; x <= nr; x++) if (bm[y * w + x]) (a++, U.data[(y * w + x) * 4 + 3] > 128 && k++)
+        if (a && k / a < 0.8) {
+          notes.push(`qw:upper:0`, 'whole-body-skip:neck')
+          return null
+        }
+      }
+    }
+    const arms: { img: Img; side: 'L' | 'R' }[] = []
+    for (const [src, sd] of [
+      [input.armL, 'L'],
+      [input.armR, 'R']
+    ] as const) {
+      const im = reg(src, `arm${sd}`)
+      if (!im) continue
+      const am = alphaMask(im, 128)
+      const bb = bbox(am, w, h)
+      // a real arm hangs from a shoulder on its own side and is narrow (not the whole body drawn again)
+      const bbB = bbox(alphaMask(B, 128), w, h)
+      const shapeOk =
+        !!bb && !!bbB && bb.y <= chinY + lowerH * 1.6 && bb.h >= lowerH * 1.8 &&
+        (sd === 'L' ? bb.x + bb.w / 2 <= faceCx - faceW * 0.45 : bb.x + bb.w / 2 >= faceCx + faceW * 0.45) &&
+        count(am) <= count(alphaMask(B, 128)) * 0.22 && bb.w <= bbB.w * 0.5
+      // not an arm (the whole body drawn again): drawn once more by the app
+      if (!shapeOk) {
+        notes.push(`qw:arm${sd}:0`)
+        continue
+      }
+      arms.push({ img: im, side: sd })
+    }
+    // an upper body drawn with its arms keeps them (no second copy as arm layers): told by the hand, which hangs
+    // beside the hips where an armless upper body has nothing
+    {
+      const um = alphaMask(U, 128)
+      for (let k = arms.length - 1; k >= 0; k--) {
+        const m = alphaMask(arms[k].img, 128)
+        const bb = bbox(m, w, h)!
+        let o = 0
+        let a = 0
+        let oAll = 0
+        let aAll = 0
+        for (let i = 0; i < n; i++) if (m[i]) (aAll++, um[i] && oAll++)
+        for (let y = Math.round(bb.y + bb.h * 0.8); y < bb.y + bb.h; y++)
+          for (let x = bb.x; x < bb.x + bb.w; x++) if (m[y * w + x]) (a++, um[y * w + x] && o++)
+        if (o > a * 0.5 || oAll > aAll * 0.75) arms.splice(k, 1)
+      }
+    }
+    // together they must make the body of the illustration (the regular body drawing): else the pieces are not used
+    const C = overAll(w, h, [Lo, U, ...arms.map((a) => a.img)])
+    const cm = and(alphaMask(C, 128), belowChin)
+    const bm = and(alphaMask(B, 128), belowChin)
+    const bmD = dilate(bm, w, h, 4)
+    let hit = 0
+    let bA = 0
+    let cIn = 0
+    let cA = 0
+    for (let i = 0; i < n; i++) {
+      if (bm[i]) (bA++, cm[i] && hit++)
+      if (cm[i]) (cA++, bmD[i] && cIn++)
+    }
+    // nothing missing (an arm left out) and nothing extra
+    const cov = bA ? hit / bA : 0
+    const prec = cA ? cIn / cA : 0
+    notes.push(`whole-body:${cov.toFixed(2)}/${prec.toFixed(2)}`)
+    if (cov < 0.95 || prec < 0.92) return null
+    // the hip: half way through the band where upper and lower body overlap
+    const um = alphaMask(U, 128)
+    const lm = alphaMask(Lo, 128)
+    const cx = Math.round(faceCx)
+    let uBot = -1
+    let lTop = -1
+    for (let y = 0; y < h; y++) {
+      let u = 0
+      let l = 0
+      for (let x = cx - Math.round(faceW * 0.3); x <= cx + Math.round(faceW * 0.3); x++) {
+        if (x < 0 || x >= w) continue
+        if (um[y * w + x]) u++
+        if (lm[y * w + x]) l++
+      }
+      if (u) uBot = y
+      if (l && lTop < 0) lTop = y
+    }
+    if (uBot < 0 || lTop < 0 || uBot < lTop) return (notes.push('whole-body-skip:gap'), null)
+    rig.rigid = true
+    rig.plant = true
+    rig.hip = { x: rig.hip.x, y: Math.round((uBot + lTop) / 2) }
+    const res: BuiltLayer[] = []
+    const L1 = make('下半身', 'legs', Lo, 0)
+    const L2 = make('上半身', 'body', U, 0)
+    if (L1) res.push({ ...L1, meta: { ...L1.meta, group: 'legs' } })
+    if (L2) res.push({ ...L2, meta: { ...L2.meta, group: 'body' } })
+    for (const a of arms) {
+      const m = alphaMask(a.img, 128)
+      const bb = bbox(m, w, h)!
+      const mid = (y0: number, y1: number) => {
+        let sx = 0
+        let k = 0
+        for (let y = y0; y <= y1; y++) for (let x = bb.x; x < bb.x + bb.w; x++) if (m[y * w + x]) (sx += x), k++
+        return k ? sx / k : bb.x + bb.w / 2
+      }
+      const shoulder = { x: Math.round(mid(bb.y, bb.y + Math.round(bb.h * 0.08))), y: Math.round(bb.y + bb.h * 0.05) }
+      const hand = { x: Math.round(mid(bb.y + Math.round(bb.h * 0.9), bb.y + bb.h - 1)), y: bb.y + bb.h }
+      // hands held together in front: the arm only follows the body
+      const across = a.side === 'L' ? bb.x + bb.w > faceCx + faceW * 0.1 : bb.x < faceCx - faceW * 0.1
+      const l = make(a.side === 'L' ? '左腕' : '右腕', 'arm', a.img, 0.02, { side: a.side, group: 'body', arm: { shoulder, hand, swing: !across } })
+      if (l) res.push(l)
+    }
+    notes.push(`whole-body-layers:${res.length}`)
+    return res
+  }
+  /**
    * The body as several layers, the Live2D way: arms on their own (they swing from the shoulders) over the torso drawn
    * without them, and on a full-body figure the legs apart from the upper body (they stay on the floor). The layers meet
    * where both move alike, so no seam opens.
    */
   const bodyLayers = (Bimg: Img): BuiltLayer[] => {
     const res: BuiltLayer[] = []
+    const whole = wholeBody()
+    if (whole) return whole
+    // new builds never cut the body apart: when the pieces do not fit, it is one whole drawing (moved rigidly)
+    if (complete) {
+      rig.rigid = true
+      rig.plant = false
+      const l = make('体', 'body', Bimg, 0)
+      if (l) res.push(l)
+      notes.push('body-whole')
+      return res
+    }
     const bm = alphaMask(Bimg, 128)
     const bbB = bbox(bm, w, h)
     // ---- arms: where the regular body differs from the armless one ----
@@ -1304,7 +1615,8 @@ export async function buildFromParts(input: PartsInput, progress: Progress = () 
             for (let i = 0; i < n; i++) zone[i] = kz[i]
           }
         }
-        for (let i = 0; i < n; i++) if (!zone[i]) A.data[i * 4 + 3] = 0
+        if (complete) dropOutside(A, zone, 0.3)
+        else for (let i = 0; i < n; i++) if (!zone[i]) A.data[i * 4 + 3] = 0
         // a drawing that is mostly something else (the whole character, hair) is not used: the head wear is then cut
         // from the illustration below, exactly as drawn there
         if (q < 0.8 || count(alphaMask(A, 128)) < count(accO) * 0.4) A = null
@@ -1351,7 +1663,8 @@ export async function buildFromParts(input: PartsInput, progress: Progress = () 
       }
       // the hair parts were drawn with the head wear on them: take it out of the hair, so it is not there twice when
       // the piece and the lock move a little apart, and continue the hair underneath from the hair around it
-      {
+      // (not when every layer is drawn whole: the piece is pinned to the lock it sits on, so they move together)
+      if (!complete) {
         const under = dilate(alphaMask(A, 40), w, h, 2)
         for (const H of [front, back]) {
           if (!H) continue
@@ -1371,7 +1684,17 @@ export async function buildFromParts(input: PartsInput, progress: Progress = () 
 
   // thin strands of the back hair lying right under the front locks are those locks drawn a second time: when a lock
   // swings, its twin stays behind as a loose strand and a doubled outline. The body of the back hair stays.
-  if (back && front) {
+  // drawn whole, the back hair only loses the strand edges the image model drew along the body's outline (hidden there
+  // at rest, they show as a line once an arm or the upper body moves): a narrow band of plain hair along that outline
+  if (back && complete) {
+    const bodyM = and(Nm, belowChin)
+    const band = and(sub(dilate(bodyM, w, h, 3), erode(bodyM, w, h, 7)), alphaMask(back, 1))
+    if (count(band) > 50) {
+      flattenLines(back, band, w, h, Math.max(6, Math.round(faceW * 0.03)), 0.9)
+      notes.push(`back-edge:${count(band)}`)
+    }
+  }
+  if (back && front && !complete) {
     const before = new Uint8Array(n)
     for (let i = 0; i < n; i++) before[i] = back.data[i * 4 + 3]
     const r = Math.max(4, Math.round(faceW * 0.035))
@@ -1465,42 +1788,10 @@ export async function buildFromParts(input: PartsInput, progress: Progress = () 
       // would open straight seams); the locks people watch swing are the front ones
       void s
       {
-        // left and right halves swing on their own when the cut down the middle never shows: behind the head, the
-        // neck and the body it is covered
-        const cx = Math.round(faceCx)
-        let open = 0
-        for (let y = 0; y < h; y++)
-          for (let x = cx - 3; x <= cx + 3; x++) {
-            const i = y * w + x
-            if (back.data[i * 4 + 3] > 40 && !Nm[i] && !(front && front.data[i * 4 + 3] > 200)) open++
-          }
-        const halves = open < 60 && bb.x < cx - faceW * 0.3 && bb.x + bb.w > cx + faceW * 0.3
-        if (halves) {
-          const F = 6
-          for (const sd of ['L', 'R'] as const) {
-            const img = makeImg(w, h)
-            for (let i = 0; i < n; i++) {
-              if (!back.data[i * 4 + 3]) continue
-              const x = i % w
-              const t = sd === 'L' ? (cx + F - x) / (2 * F) : (x - (cx - F)) / (2 * F)
-              if (t <= 0) continue
-              img.data.set(back.data.subarray(i * 4, i * 4 + 4), i * 4)
-              if (t < 1) img.data[i * 4 + 3] = Math.round(img.data[i * 4 + 3] * t)
-            }
-            const rx = cx + (sd === 'L' ? -1 : 1) * faceW * 0.22
-            const l = make(sd === 'L' ? '後ろ髪（左）' : '後ろ髪（右）', 'hairBack', img, -0.05, {
-              side: sd,
-              clump: { root: { x: rx, y: eyeLine }, tip: { x: rx, y: eyeLine + len }, kind: 'back', k: sd === 'L' ? 1 : 1.12 }
-            })
-            if (l) out.push(l)
-          }
-          notes.push('back-halves')
-        } else {
-          const l = make('後ろ髪', 'hairBack', back, -0.05, {
-            clump: { root: { x: faceCx, y: eyeLine }, tip: { x: faceCx, y: eyeLine + len }, kind: 'back' }
-          })
-          if (l) out.push(l)
-        }
+        const l = make('後ろ髪', 'hairBack', back, -0.05, {
+          clump: { root: { x: faceCx, y: eyeLine }, tip: { x: faceCx, y: eyeLine + len }, kind: 'back' }
+        })
+        if (l) out.push(l)
       }
     }
   }
@@ -1571,8 +1862,30 @@ export async function buildFromParts(input: PartsInput, progress: Progress = () 
         const t = Math.min(1, Math.max(0, (Math.abs(x - faceCx) - faceW * 0.25) / (faceW * 0.25)))
         return eyeLine - lowerH * (0.85 - 0.45 * t)
       }
-      const sc = strandChains(m, w, h, rootAt, Math.max(8, faceW * 0.05), 8)
-      if (sc.length >= 2) {
+      const sc = locksDrawn ? [] : strandChains(m, w, h, rootAt, Math.max(8, faceW * 0.05), 8)
+      if (locksDrawn) {
+        // each lock as the image model drew it: side locks hang from the temples, the bangs (drawn last, on top)
+        // from the hairline
+        for (const lk of [...locksDrawn.filter((l) => l.kind === 'side'), ...locksDrawn.filter((l) => l.kind === 'bangs')]) {
+          const lb = bbox(alphaMask(lk.img, 128), w, h)!
+          if (lk.kind === 'bangs') {
+            const l = make('前髪', 'hairFront', lk.img, 0.3, { clump: { root: { x: faceCx, y: rootAt(faceCx) }, tip: { x: faceCx, y: lb.y + lb.h }, kind: 'bangs' } })
+            if (l) out.push(l)
+          } else {
+            // the root: the middle of the lock's top rows
+            const lm = alphaMask(lk.img, 128)
+            let sx = 0
+            let k = 0
+            for (let y = lb.y; y < lb.y + Math.max(4, lb.h * 0.1); y++) for (let x = lb.x; x < lb.x + lb.w; x++) if (lm[y * w + x]) (sx += x), k++
+            const ax = k ? sx / k : lb.x + lb.w / 2
+            const l = make(lk.side === 'L' ? '横髪（左）' : '横髪（右）', 'hairFront', lk.img, 0.3, {
+              side: lk.side,
+              clump: { root: { x: ax, y: rootAt(ax) }, tip: { x: ax, y: lb.y + lb.h }, kind: 'side', k: lk.side === 'L' ? 1 : 1.1 }
+            })
+            if (l) out.push(l)
+          }
+        }
+      } else if (sc.length >= 2) {
         // zones: the bangs grow from the middle of the face, the locks beside it from well outside the cheeks
         const { parts: locks, base } = splitLocks(front, sc, w, h, {
           seed: (x, y) => {

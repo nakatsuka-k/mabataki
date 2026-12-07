@@ -176,8 +176,9 @@ export function transformPoint(
       }
       return { x, y: y - pose.lift }
     }
-    const dip = clamp(pose.squash, -0.2, 0.25) * rig.faceRadius.y * 0.35
-    y += dip - breathAmp * (group === 'head' ? 1 : 0.8)
+    // (a body in one piece reaching the frame's bottom edge does not lift off it: then only the head breathes)
+    const dip = rig.plant ? clamp(pose.squash, -0.2, 0.25) * rig.faceRadius.y * 0.35 : 0
+    y += dip - breathAmp * (group === 'head' ? 1 : rig.plant ? 0.8 : 0)
     const p = rot({ x, y }, rig.hip, pose.bodyRoll)
     return { x: p.x + pose.bodyX, y: p.y - pose.lift }
   }
