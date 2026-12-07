@@ -22,7 +22,8 @@ export type LayerRole =
   | 'hairFront' // bangs
   | 'extra' // user layers
 
-export type LayerGroup = 'root' | 'body' | 'head'
+/** 'legs' = the lower body of a model built from rigid parts: it stands on the floor (moves only on a jump). */
+export type LayerGroup = 'root' | 'body' | 'head' | 'legs'
 
 export interface PhysicsChain {
   /** Anchor point where the strand is attached (model px). */
@@ -75,7 +76,7 @@ export interface MbLayer {
   pin?: { to: string; at: Vec2 }
   /** An arm hanging from the shoulder: swings there like a pendulum when the body moves. `swing: false` = arms held
    *  together in front of the body (hands clasped), which only follow the body. */
-  arm?: { shoulder: Vec2; hand: Vec2; swing?: boolean }
+  arm?: { shoulder: Vec2; hand: Vec2; swing?: boolean; elbow?: Vec2; seg?: 'upper' | 'fore' }
   /** Optional hair physics (older models: chains deforming one big hair layer). */
   physics?: {
     chains: PhysicsChain[]
@@ -104,6 +105,11 @@ export interface RigConfig {
   plant?: boolean
   /** Arm swing amount (0 = arms move rigidly with the body). */
   arms?: number
+  /**
+   * The body is cut into rigid parts (upper body, lower body, upper arms, forearms) that only turn and shift — like a
+   * cut-out puppet — instead of one mesh that bends. Breathing and landing move the parts; nothing stretches.
+   */
+  rigid?: boolean
 }
 
 export interface MbModel {

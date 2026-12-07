@@ -165,6 +165,22 @@ export function transformPoint(
 
   // breathing: shoulders/chest rise, head rides along
   const breathAmp = model.height * 0.0045 * pose.breath
+  if (rig.rigid) {
+    // rigid parts: the upper body (and the head on it) turns about the hip and shifts as one piece; the lower body
+    // stands on the floor. Breathing and landing lift or lower whole parts, nothing is stretched.
+    if (group === 'legs') {
+      if (!rig.plant) {
+        const p = rot({ x, y }, rig.hip, pose.bodyRoll)
+        x = p.x + pose.bodyX
+        y = p.y
+      }
+      return { x, y: y - pose.lift }
+    }
+    const dip = clamp(pose.squash, -0.2, 0.25) * rig.faceRadius.y * 0.35
+    y += dip - breathAmp * (group === 'head' ? 1 : 0.8)
+    const p = rot({ x, y }, rig.hip, pose.bodyRoll)
+    return { x: p.x + pose.bodyX, y: p.y - pose.lift }
+  }
   if (group === 'head') {
     y -= breathAmp
   } else if (group === 'body') {
@@ -405,6 +421,21 @@ export function deformLayer(model: MbModel, layer: MbLayer, mesh: Mesh, pose: Po
   if (arm && arm.swing !== false) {
     armA = pose.arms?.[layer.side === 'R' ? 1 : 0] ?? 0
     armL = Math.max(20, Math.hypot(arm.hand.x - arm.shoulder.x, arm.hand.y - arm.shoulder.y))
+  }
+  // rigid arm pieces: the forearm turns about the elbow, then the whole arm about the shoulder; no bending
+  if (arm && model.rig.rigid) {
+    const side = layer.side === 'R' ? 1 : 0
+    const a1 = arm.swing === false ? 0 : (pose.arms?.[side] ?? 0)
+    const a2 = arm.swing === false || arm.seg !== 'fore' || !arm.elbow ? 0 : (pose.arms2?.[side] ?? 0)
+    for (let i = 0; i < n; i++) {
+      let q = { x: rest[i * 2], y: rest[i * 2 + 1] }
+      if (a2) q = rot(q, arm.elbow!, a2)
+      if (a1) q = rot(q, arm.shoulder, a1)
+      const p = transformPoint(model, layer.group, layer.depth, q.x, q.y, pose)
+      out[i * 2] = p.x
+      out[i * 2 + 1] = p.y
+    }
+    return
   }
   const hair = layer.physics ? pose.hair[layer.id] : undefined
   const chains = layer.physics?.chains

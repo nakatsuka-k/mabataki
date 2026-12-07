@@ -1145,9 +1145,37 @@ export async function buildFromParts(input: PartsInput, progress: Progress = () 
             const hgt = bb.h
             const shoulder = { x: Math.round(mid(bb.y, bb.y + Math.round(hgt * 0.08))), y: Math.round(bb.y + hgt * 0.05) }
             const hand = { x: Math.round(mid(bb.y + Math.round(hgt * 0.9), bb.y + hgt - 1)), y: bb.y + hgt }
-            const name = pt.both ? '両腕' : pt.side === 'L' ? '左腕' : '右腕'
-            const l = make(name, 'arm', img, 0.02, { side: pt.side, arm: { shoulder, hand, swing: !pt.both } })
-            if (l) armLayers.push(l)
+            if (pt.both) {
+              const l = make('両腕', 'arm', img, 0.02, { arm: { shoulder, hand, swing: false } })
+              if (l) armLayers.push(l)
+              continue
+            }
+            // two rigid pieces per arm, like a cut-out puppet: shoulder to elbow, and elbow to hand drawn over it.
+            // The upper arm runs on under the forearm; the forearm fades in over a short band across the elbow.
+            const len = Math.max(1, Math.hypot(hand.x - shoulder.x, hand.y - shoulder.y))
+            const ux = (hand.x - shoulder.x) / len
+            const uy = (hand.y - shoulder.y) / len
+            const se = 0.47
+            const elbow = { x: Math.round(shoulder.x + ux * len * se), y: Math.round(shoulder.y + uy * len * se) }
+            const up = makeImg(w, h)
+            const fo = makeImg(w, h)
+            for (let i = 0; i < n; i++) {
+              if (!img.data[i * 4 + 3]) continue
+              const t = ((i % w) - shoulder.x) * ux + (((i / w) | 0) - shoulder.y) * uy
+              const sN = t / len
+              if (sN < se + 0.1) up.data.set(img.data.subarray(i * 4, i * 4 + 4), i * 4)
+              if (sN >= se - 0.06) {
+                fo.data.set(img.data.subarray(i * 4, i * 4 + 4), i * 4)
+                const f = Math.min(1, (sN - (se - 0.06)) / 0.06)
+                fo.data[i * 4 + 3] = Math.round(fo.data[i * 4 + 3] * f)
+              }
+            }
+            const nm = pt.side === 'L' ? '左' : '右'
+            const base = { shoulder, hand, elbow, swing: true }
+            const l1 = make(`${nm}の上腕`, 'arm', up, 0.02, { side: pt.side, arm: { ...base, seg: 'upper' } })
+            const l2 = make(`${nm}の前腕・手`, 'arm', fo, 0.02, { side: pt.side, arm: { ...base, seg: 'fore' } })
+            if (l1) armLayers.push(l1)
+            if (l2) armLayers.push(l2)
           }
           notes.push(`arms:${parts.map((p) => (p.both ? 'both' : p.side)).join('')}`)
         }
@@ -1184,25 +1212,35 @@ export async function buildFromParts(input: PartsInput, progress: Progress = () 
         }
         if (bk > 10 && bk < wid.length - 10) waist = y0 + bk
       }
-      if (bottom - waist > lowerH * 1.6) {
+      // cut the torso in two rigid pieces: the lower one stands, the upper one turns about the cut. On a bust shot
+      // the cut sits a little above the frame's bottom edge, so that edge never lifts off it.
+      const full = bottom - waist > lowerH * 1.6
+      const cut = full ? waist : Math.min(waist, bottom - Math.round(lowerH * 0.8))
+      if (cut > chinY + lowerH * 1.2 && bottom - cut > lowerH * 0.4) {
+        rig.rigid = true
         rig.plant = true
-        rig.hip = { x: rig.hip.x, y: waist }
-        notes.push(`plant:${waist}`)
-        // the legs on their own layer, overlapping the upper body by a few pixels (both move alike there)
+        rig.hip = { x: rig.hip.x, y: cut }
+        notes.push(`${full ? 'plant' : 'rigid'}:${cut}`)
         const up = makeImg(w, h)
         const lo = makeImg(w, h)
-        const cut = waist + Math.round(lowerH * 0.3)
+        const F = Math.max(8, Math.round(lowerH * 0.12))
+        const G = Math.round(lowerH * 0.6)
         for (let i = 0; i < n; i++) {
+          if (!torso.data[i * 4 + 3]) continue
           const y = (i / w) | 0
-          if (y < cut + 2) up.data.set(torso.data.subarray(i * 4, i * 4 + 4), i * 4)
-          if (y >= cut - 2) lo.data.set(torso.data.subarray(i * 4, i * 4 + 4), i * 4)
+          if (y < cut + F) {
+            up.data.set(torso.data.subarray(i * 4, i * 4 + 4), i * 4)
+            if (y > cut) up.data[i * 4 + 3] = Math.round(up.data[i * 4 + 3] * (1 - (y - cut) / F))
+          }
+          // the lower piece runs on well up under the upper one: whatever the upper piece does, no gap opens
+          if (y >= cut - G) lo.data.set(torso.data.subarray(i * 4, i * 4 + 4), i * 4)
         }
         const L1 = make('下半身', 'legs', lo, 0)
-        const L2 = make(armLayers.length ? '上半身' : '体', 'body', up, 0)
+        const L2 = make('上半身', 'body', up, 0)
         if (L1) res.push(L1)
         if (L2) res.push(L2)
         res.push(...armLayers)
-        for (const l of res) l.meta.group = 'body'
+        for (const l of res) l.meta.group = l.meta.role === 'legs' ? 'legs' : 'body'
         return res
       }
     }

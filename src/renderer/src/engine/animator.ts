@@ -25,6 +25,8 @@ export interface Pose {
   clumps?: Record<string, [number, number]>
   /** Arm turn about the shoulder, [viewer's left arm, right arm], radians (> 0 = hand to the viewer's left). */
   arms?: [number, number]
+  /** Extra forearm turn about the elbow (rigid arm pieces), same order and sign as `arms`. */
+  arms2?: [number, number]
 }
 
 interface Spring2 {
@@ -98,7 +100,7 @@ export class Animator {
   }
 
   // arms: pendulums hanging from the shoulders, in world angle (the body's own lean is taken out for the layer)
-  private armS = { ph: [0, 0], v: [0, 0], sx: [] as number[], liftV: 0 }
+  private armS = { ph: [0, 0], v: [0, 0], sx: [] as number[], liftV: 0, f: [0, 0], fv: [0, 0] }
 
   private stepArms(dt: number, pose: Pose) {
     const rig = this.model.rig
@@ -121,13 +123,19 @@ export class Animator {
     for (let s = 0; s < 2; s++) {
       const k = (2 * Math.PI * (1.15 + s * 0.08)) ** 2
       const c = 2 * 0.22 * Math.sqrt(k)
-      a.v[s] += (-k * a.ph[s] - c * a.v[s] + clamp(ax / L, -60, 60)) * dt
+      const acc = -k * a.ph[s] - c * a.v[s] + clamp(ax / L, -60, 60)
+      a.v[s] += acc * dt
       a.ph[s] = clamp(a.ph[s] + a.v[s] * dt, -0.3, 0.3)
+      // the forearm hangs from the elbow: it lags behind the upper arm's swing a little
+      const k2 = (2 * Math.PI * 1.7) ** 2
+      a.fv[s] += (-k2 * a.f[s] - 2 * 0.25 * Math.sqrt(k2) * a.fv[s] - acc * 0.45) * dt
+      a.f[s] = clamp(a.f[s] + a.fv[s] * dt, -0.25, 0.25)
       // the layer follows the body's lean already: the hanging arm keeps its world angle
       const rel = a.ph[s] - pose.bodyRoll * 0.85
       res[s] = (rel + (s === 0 ? out : -out)) * amt
     }
     pose.arms = res
+    pose.arms2 = [a.f[0] * amt, a.f[1] * amt]
   }
 
   setModel(model: MbModel) {

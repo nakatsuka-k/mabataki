@@ -149,6 +149,7 @@ export function broadcast(pose: Pose) {
       h: hair,
       c: Object.fromEntries(Object.entries(pose.clumps ?? {}).map(([k, v]) => [k, [r(v[0]), r(v[1])]])),
       a: pose.arms ? [r(pose.arms[0]), r(pose.arms[1])] : undefined,
+      a2: pose.arms2 ? [r(pose.arms2[0]), r(pose.arms2[1])] : undefined,
       f: live.frame
     })
   )

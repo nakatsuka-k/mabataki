@@ -374,5 +374,10 @@
  "両腕": "Both arms",
  "映す範囲": "Framing",
  "配信に映す範囲。全身の絵でも、上半身だけを大きく映せます（腰より下は画面の外に）": "What the stream shows. Even with full-body art you can show just the upper body, larger.",
- "全身": "Full"
+ "全身": "Full",
+ "下半身（床に立つ）": "Lower body (stands)",
+ "左の上腕": "Left upper arm",
+ "右の上腕": "Right upper arm",
+ "左の前腕・手": "Left forearm & hand",
+ "右の前腕・手": "Right forearm & hand"
 }

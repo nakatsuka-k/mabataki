@@ -317,6 +317,7 @@ export function LayerInspector() {
               <option value="head">頭</option>
               <option value="body">体</option>
               <option value="root">全体</option>
+              <option value="legs">下半身（床に立つ）</option>
             </select>
           </div>
         </div>
