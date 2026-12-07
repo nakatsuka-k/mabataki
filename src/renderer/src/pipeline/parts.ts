@@ -1441,6 +1441,16 @@ export async function buildFromParts(input: PartsInput, progress: Progress = () 
     for (let i = 0; i < n; i++) deep[i] = deep[i] && back.data[i * 4 + 3] ? 1 : 0
     flattenLines(back, deep, w, h, Math.max(6, Math.round(faceW * 0.03)), 0.86)
     if (cut > n * 0.0005) notes.push(`back-twins:${cut}`)
+    // behind the body and arms: image models draw the back hair with a strand edge exactly along the body's and the
+    // sleeves' outline. Hidden there at rest, it shows as a line in the hair as soon as an arm or the upper body moves.
+    // Plain under-hair there instead (the outline band too).
+    if (B) {
+      const hid = and(dilate(alphaMask(B, 200), w, h, 3), alphaMask(back, 1))
+      if (count(hid) > 100) {
+        flattenLines(back, hid, w, h, Math.max(6, Math.round(faceW * 0.03)), 0.86)
+        notes.push(`back-behind-body:${count(hid)}`)
+      }
+    }
   }
   const out: BuiltLayer[] = []
   let hairBottom = chinY
@@ -1455,10 +1465,42 @@ export async function buildFromParts(input: PartsInput, progress: Progress = () 
       // would open straight seams); the locks people watch swing are the front ones
       void s
       {
-        const l = make('後ろ髪', 'hairBack', back, -0.05, {
-          clump: { root: { x: faceCx, y: eyeLine }, tip: { x: faceCx, y: eyeLine + len }, kind: 'back' }
-        })
-        if (l) out.push(l)
+        // left and right halves swing on their own when the cut down the middle never shows: behind the head, the
+        // neck and the body it is covered
+        const cx = Math.round(faceCx)
+        let open = 0
+        for (let y = 0; y < h; y++)
+          for (let x = cx - 3; x <= cx + 3; x++) {
+            const i = y * w + x
+            if (back.data[i * 4 + 3] > 40 && !Nm[i] && !(front && front.data[i * 4 + 3] > 200)) open++
+          }
+        const halves = open < 60 && bb.x < cx - faceW * 0.3 && bb.x + bb.w > cx + faceW * 0.3
+        if (halves) {
+          const F = 6
+          for (const sd of ['L', 'R'] as const) {
+            const img = makeImg(w, h)
+            for (let i = 0; i < n; i++) {
+              if (!back.data[i * 4 + 3]) continue
+              const x = i % w
+              const t = sd === 'L' ? (cx + F - x) / (2 * F) : (x - (cx - F)) / (2 * F)
+              if (t <= 0) continue
+              img.data.set(back.data.subarray(i * 4, i * 4 + 4), i * 4)
+              if (t < 1) img.data[i * 4 + 3] = Math.round(img.data[i * 4 + 3] * t)
+            }
+            const rx = cx + (sd === 'L' ? -1 : 1) * faceW * 0.22
+            const l = make(sd === 'L' ? '後ろ髪（左）' : '後ろ髪（右）', 'hairBack', img, -0.05, {
+              side: sd,
+              clump: { root: { x: rx, y: eyeLine }, tip: { x: rx, y: eyeLine + len }, kind: 'back', k: sd === 'L' ? 1 : 1.12 }
+            })
+            if (l) out.push(l)
+          }
+          notes.push('back-halves')
+        } else {
+          const l = make('後ろ髪', 'hairBack', back, -0.05, {
+            clump: { root: { x: faceCx, y: eyeLine }, tip: { x: faceCx, y: eyeLine + len }, kind: 'back' }
+          })
+          if (l) out.push(l)
+        }
       }
     }
   }

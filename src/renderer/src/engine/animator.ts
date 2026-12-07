@@ -100,7 +100,7 @@ export class Animator {
   }
 
   // arms: pendulums hanging from the shoulders, in world angle (the body's own lean is taken out for the layer)
-  private armS = { ph: [0, 0], v: [0, 0], sx: [] as number[], liftV: 0, f: [0, 0], fv: [0, 0] }
+  private armS = { ph: [0, 0], v: [0, 0], sx: [] as number[], liftV: 0, f: [0, 0], fv: [0, 0], sp: 0, spv: 0 }
 
   private stepArms(dt: number, pose: Pose) {
     const rig = this.model.rig
@@ -115,10 +115,12 @@ export class Animator {
     a.sx.push(sx)
     if (a.sx.length > 3) a.sx.shift()
     const ax = a.sx.length === 3 ? (a.sx[2] - 2 * a.sx[1] + a.sx[0]) / (dt * dt) : 0
-    // outward when falling and on landing, a little inward on the way up; a trace of breathing
-    const dv = (pose.lift > 0 ? 1 : 0) * clamp(-(this.liftV - a.liftV) / Math.max(dt, 1e-3) / 4000, -1, 1)
-    a.liftV = this.liftV
-    const out = clamp((-this.liftV / 900) * 0.06 + pose.squash * 0.5 + dv * 0.02, -0.06, 0.14) + 0.006 * pose.breath
+    // a hanging arm hardly swings from going up and down: only the landing opens the arms a touch, through a soft
+    // spring (a direct offset snapped them out on every hop); plus a trace of breathing
+    const k3 = (2 * Math.PI * 1.6) ** 2
+    a.spv += (k3 * (clamp(pose.squash, 0, 0.25) * 0.12 - a.sp) - 2 * 0.6 * Math.sqrt(k3) * a.spv) * dt
+    a.sp += a.spv * dt
+    const out = clamp(a.sp, -0.01, 0.035) + 0.004 * pose.breath
     const res: [number, number] = [0, 0]
     for (let s = 0; s < 2; s++) {
       const k = (2 * Math.PI * (1.15 + s * 0.08)) ** 2
