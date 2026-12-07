@@ -1,7 +1,7 @@
 {
   "name": "mabataki",
   "productName": "Mabataki",
-  "version": "0.21.0",
+  "version": "0.21.1",
   "description": "一枚絵から、配信で動くVTuberモデルを。Turn a single illustration into a live, rigged VTuber model.",
   "main": "./out/main/index.js",
   "author": "nakatsuka-k",

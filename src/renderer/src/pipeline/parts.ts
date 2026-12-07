@@ -1687,8 +1687,10 @@ export async function buildFromParts(input: PartsInput, progress: Progress = () 
   // drawn whole, the back hair only loses the strand edges the image model drew along the body's outline (hidden there
   // at rest, they show as a line once an arm or the upper body moves): a narrow band of plain hair along that outline
   if (back && complete) {
-    const bodyM = and(Nm, belowChin)
-    const band = and(sub(dilate(bodyM, w, h, 3), erode(bodyM, w, h, 7)), alphaMask(back, 1))
+    // (the band follows the character's own outline below the chin; no line across at the chin row)
+    const band = and(sub(dilate(Nm, w, h, 3), erode(Nm, w, h, 7)), alphaMask(back, 1))
+    const y0 = Math.round(chinY + lowerH * 0.2)
+    for (let i = 0; i < Math.min(n, y0 * w); i++) band[i] = 0
     if (count(band) > 50) {
       flattenLines(back, band, w, h, Math.max(6, Math.round(faceW * 0.03)), 0.9)
       notes.push(`back-edge:${count(band)}`)
