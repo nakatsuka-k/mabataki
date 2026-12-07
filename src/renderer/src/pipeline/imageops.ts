@@ -699,13 +699,13 @@ export function matte(img: Img, fg: Mask, band = 3): { alpha: Float32Array; colo
     if (a < 0.02) a = 0
     if (a > 0.985) a = 1
     alpha[i] = a
-    if (a > 0 && a < 1) {
-      const t = Math.min(1, Math.max(0, (a - 0.08) / 0.5))
-      for (let c = 0; c < 3; c++) {
-        const un = (D[j + c] - (1 - a) * B.data[j + c]) / a
-        color.data[j + c] = Math.min(255, Math.max(0, t * un + (1 - t) * D[k + c]))
-      }
-    }
+  }
+  // foreground colour for the soft rim: multi-level estimation over the band's bounding box
+  const est = estimateForegroundBand(img, alpha)
+  for (let i = 0; i < n; i++) {
+    const a = alpha[i]
+    if (a <= 0 || a >= 1) continue
+    for (let c = 0; c < 3; c++) color.data[i * 4 + c] = Math.round(est[i * 3 + c] * 255)
   }
   return { alpha, color }
 }
@@ -722,4 +722,206 @@ export function cutoutF(src: Img, alpha: Float32Array, pad = 2) {
   const a8 = new Uint8Array(alpha.length)
   for (let i = 0; i < alpha.length; i++) a8[i] = Math.round(Math.min(1, Math.max(0, alpha[i])) * 255)
   return cutout(src, a8, pad)
+}
+
+/** Foreground estimation restricted to the bounding box of the soft pixels (keeps big images fast). */
+function estimateForegroundBand(img: Img, alpha: Float32Array): Float32Array {
+  const { w, h } = img
+  let x0 = w
+  let y0 = h
+  let x1 = -1
+  let y1 = -1
+  for (let y = 0; y < h; y++)
+    for (let x = 0; x < w; x++) {
+      const a = alpha[y * w + x]
+      if (a > 0 && a < 1) {
+        if (x < x0) x0 = x
+        if (x > x1) x1 = x
+        if (y < y0) y0 = y
+        if (y > y1) y1 = y
+      }
+    }
+  const out = new Float32Array(w * h * 3)
+  if (x1 < 0) return out
+  x0 = Math.max(0, x0 - 8)
+  y0 = Math.max(0, y0 - 8)
+  x1 = Math.min(w - 1, x1 + 8)
+  y1 = Math.min(h - 1, y1 + 8)
+  const cw = x1 - x0 + 1
+  const ch = y1 - y0 + 1
+  const sub: Img = makeImg(cw, ch)
+  const sa = new Float32Array(cw * ch)
+  for (let y = 0; y < ch; y++)
+    for (let x = 0; x < cw; x++) {
+      const s = (y + y0) * w + x + x0
+      const d = y * cw + x
+      sub.data.set(img.data.subarray(s * 4, s * 4 + 4), d * 4)
+      sa[d] = alpha[s]
+    }
+  const F = estimateForeground(sub, sa)
+  for (let y = 0; y < ch; y++)
+    for (let x = 0; x < cw; x++) {
+      const s = (y + y0) * w + x + x0
+      const d = y * cw + x
+      out[s * 3] = F[d * 3]
+      out[s * 3 + 1] = F[d * 3 + 1]
+      out[s * 3 + 2] = F[d * 3 + 2]
+    }
+  return out
+}
+
+/**
+ * Multi-level foreground estimation (Germer et al. 2020, "Fast Multi-Level Foreground Estimation"),
+ * ported from pymatting's estimate_foreground_ml (MIT). Solves I = aF + (1-a)B for smooth F and B,
+ * coarse-to-fine with Gauss-Seidel sweeps. Returns RGB in 0..1 per pixel (3 floats).
+ */
+export function estimateForeground(img: Img, alpha: Float32Array, reg = 1e-5, gradW = 1): Float32Array {
+  const W0 = img.w
+  const H0 = img.h
+  const N0 = W0 * H0
+  const I0 = new Float32Array(N0 * 3)
+  for (let i = 0; i < N0; i++) for (let c = 0; c < 3; c++) I0[i * 3 + c] = img.data[i * 4 + c] / 255
+  const fm = [0, 0, 0]
+  const bm = [0, 0, 0]
+  let fk = 0
+  let bk = 0
+  for (let i = 0; i < N0; i++) {
+    const a = alpha[i]
+    if (a > 0.9) {
+      for (let c = 0; c < 3; c++) fm[c] += I0[i * 3 + c]
+      fk++
+    } else if (a < 0.1) {
+      for (let c = 0; c < 3; c++) bm[c] += I0[i * 3 + c]
+      bk++
+    }
+  }
+  for (let c = 0; c < 3; c++) {
+    fm[c] = fk ? fm[c] / fk : 0.5
+    bm[c] = bk ? bm[c] / bk : 0.5
+  }
+  let F = new Float32Array(fm)
+  let B = new Float32Array(bm)
+  let pw = 1
+  let ph = 1
+  const levels = Math.ceil(Math.log2(Math.max(W0, H0)))
+  for (let lv = 0; lv <= levels; lv++) {
+    const w = Math.max(1, Math.round(Math.pow(W0, lv / levels)))
+    const h = Math.max(1, Math.round(Math.pow(H0, lv / levels)))
+    const n = w * h
+    const I = new Float32Array(n * 3)
+    const A = new Float32Array(n)
+    const Fn = new Float32Array(n * 3)
+    const Bn = new Float32Array(n * 3)
+    for (let y = 0; y < h; y++) {
+      const sy0 = Math.min(H0 - 1, Math.floor((y * H0) / h))
+      const sy1 = Math.min(ph - 1, Math.floor((y * ph) / h))
+      for (let x = 0; x < w; x++) {
+        const i = y * w + x
+        const s0 = sy0 * W0 + Math.min(W0 - 1, Math.floor((x * W0) / w))
+        const s1 = sy1 * pw + Math.min(pw - 1, Math.floor((x * pw) / w))
+        A[i] = alpha[s0]
+        for (let c = 0; c < 3; c++) {
+          I[i * 3 + c] = I0[s0 * 3 + c]
+          Fn[i * 3 + c] = F[s1 * 3 + c]
+          Bn[i * 3 + c] = B[s1 * 3 + c]
+        }
+      }
+    }
+    F = Fn
+    B = Bn
+    pw = w
+    ph = h
+    const iters = w <= 32 && h <= 32 ? 10 : 2
+    for (let it = 0; it < iters; it++) {
+      for (let y = 0; y < h; y++)
+        for (let x = 0; x < w; x++) {
+          const i = y * w + x
+          const a0 = A[i]
+          const a1 = 1 - a0
+          let a00 = a0 * a0
+          const a01 = a0 * a1
+          let a11 = a1 * a1
+          let f0 = a0 * I[i * 3]
+          let f1 = a0 * I[i * 3 + 1]
+          let f2 = a0 * I[i * 3 + 2]
+          let g0 = a1 * I[i * 3]
+          let g1 = a1 * I[i * 3 + 1]
+          let g2 = a1 * I[i * 3 + 2]
+          const nb = [x > 0 ? i - 1 : i, x < w - 1 ? i + 1 : i, y > 0 ? i - w : i, y < h - 1 ? i + w : i]
+          for (const j of nb) {
+            const da = reg + gradW * Math.abs(a0 - A[j])
+            a00 += da
+            a11 += da
+            f0 += da * F[j * 3]
+            f1 += da * F[j * 3 + 1]
+            f2 += da * F[j * 3 + 2]
+            g0 += da * B[j * 3]
+            g1 += da * B[j * 3 + 1]
+            g2 += da * B[j * 3 + 2]
+          }
+          const inv = 1 / (a00 * a11 - a01 * a01)
+          const b00 = inv * a11
+          const b01 = -inv * a01
+          const b11 = inv * a00
+          const cl = (v: number) => (v < 0 ? 0 : v > 1 ? 1 : v)
+          F[i * 3] = cl(b00 * f0 + b01 * g0)
+          F[i * 3 + 1] = cl(b00 * f1 + b01 * g1)
+          F[i * 3 + 2] = cl(b00 * f2 + b01 * g2)
+          B[i * 3] = cl(b01 * f0 + b11 * g0)
+          B[i * 3 + 1] = cl(b01 * f1 + b11 * g1)
+          B[i * 3 + 2] = cl(b01 * f2 + b11 * g2)
+        }
+    }
+  }
+  return F
+}
+
+/**
+ * Translation that best aligns the *edges* of `b` onto `a`. Works across modalities (a flat colour-coded part map
+ * against the shaded original) where luminance matching fails. Returns {0,0} when the optimum sits on the search
+ * border (no trustworthy match) or when the gain over no shift is negligible.
+ */
+export function findShiftEdges(a: Img, b: Img, range = 12): { dx: number; dy: number } {
+  const s = 2
+  const w = Math.floor(a.w / s)
+  const h = Math.floor(a.h / s)
+  const edges = (img: Img) => {
+    const L = new Float32Array(w * h)
+    for (let y = 0; y < h; y++)
+      for (let x = 0; x < w; x++) {
+        const j = (y * s * img.w + x * s) * 4
+        L[y * w + x] = img.data[j] * 0.3 + img.data[j + 1] * 0.59 + img.data[j + 2] * 0.11
+      }
+    // colour-difference gradient catches part-map borders between colours of equal luminance too
+    const G = new Float32Array(w * h)
+    for (let y = 1; y < h - 1; y++)
+      for (let x = 1; x < w - 1; x++) {
+        const j = (y * s * img.w + x * s) * 4
+        const jr = (y * s * img.w + (x + 1) * s) * 4
+        const jd = ((y + 1) * s * img.w + x * s) * 4
+        let g = 0
+        for (let c = 0; c < 3; c++) g += Math.abs(img.data[jr + c] - img.data[j + c]) + Math.abs(img.data[jd + c] - img.data[j + c])
+        G[y * w + x] = g
+      }
+    // keep the strongest ~8% as binary edges, then soften by 1px so near-misses still score
+    const sorted = Array.from(G.filter((_, i) => i % 7 === 0)).sort((p, q) => q - p)
+    const thr = Math.max(30, sorted[Math.floor(sorted.length * 0.08)] ?? 30)
+    const E = new Float32Array(w * h)
+    for (let i = 0; i < E.length; i++) E[i] = G[i] >= thr ? 1 : 0
+    return blurField(E, w, h, 1)
+  }
+  const ea = edges(a)
+  const eb = edges(b)
+  const r = Math.ceil(range / s)
+  let best = { dx: 0, dy: 0, e: -1 }
+  let zero = 0
+  for (let dy = -r; dy <= r; dy++)
+    for (let dx = -r; dx <= r; dx++) {
+      let e = 0
+      for (let y = r; y < h - r; y += 2) for (let x = r; x < w - r; x += 2) e += ea[y * w + x] * eb[(y + dy) * w + (x + dx)]
+      if (dx === 0 && dy === 0) zero = e
+      if (e > best.e) best = { dx, dy, e }
+    }
+  if (Math.abs(best.dx) === r || Math.abs(best.dy) === r || best.e < zero * 1.03) return { dx: 0, dy: 0 }
+  return { dx: -best.dx * s, dy: -best.dy * s }
 }

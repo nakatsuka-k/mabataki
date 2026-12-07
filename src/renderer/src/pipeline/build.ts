@@ -17,6 +17,7 @@ import {
   feather,
   fillHoles,
   findShift,
+  findShiftEdges,
   makeImg,
   open,
   or,
@@ -27,6 +28,7 @@ import {
   sub,
   cloneImg,
   cutoutF,
+  inpaintCopy,
   growRegions,
   labelBoundary,
   lumaAt,
@@ -220,6 +222,38 @@ function labelsFromAnalysis(img: Img, a: Analysis | undefined, alphaKnown: boole
     const border = new Set<number>()
     for (const c of comps) if (c.x0 === 0 || c.y0 === 0 || c.x1 === w - 1 || c.y1 === h - 1) border.add(c.label)
     for (let i = 0; i < n; i++) if (border.has(labels[i])) lab[i] = L.none
+    // enclosed pockets of backdrop (between hair and arms): flat, and matching the backdrop extrapolated into them.
+    // White clothes on white paper have shading, so the flatness test keeps them.
+    // Skipped on white / near-white paper, where flat white clothing would be indistinguishable from it.
+    const bgM = maskOf(lab, L.none)
+    const tinted = 765 - (ref[0] + ref[1] + ref[2]) > 45
+    if (tinted && count(bgM) > n * 0.05) {
+      const Bk = inpaintCopy(img, erode(bgM, w, h, 3), new Uint8Array(n).fill(1))
+      const like = new Uint8Array(n)
+      for (let i = 0; i < n; i++) {
+        if (bgM[i]) continue
+        const j = i * 4
+        if (Math.abs(img.data[j] - Bk.data[j]) + Math.abs(img.data[j + 1] - Bk.data[j + 1]) + Math.abs(img.data[j + 2] - Bk.data[j + 2]) < 24) like[i] = 1
+      }
+      const cc = components(like, w, h)
+      const s1 = new Float64Array(cc.comps.length + 1)
+      const s2 = new Float64Array(cc.comps.length + 1)
+      for (let i = 0; i < n; i++) {
+        const c = cc.labels[i]
+        if (!c) continue
+        const l = lumaAt(img, i)
+        s1[c] += l
+        s2[c] += l * l
+      }
+      for (const c of cc.comps) {
+        if (c.area < n * 0.0008) continue
+        const mean = s1[c.label] / c.area
+        const sd = Math.sqrt(Math.max(0, s2[c.label] / c.area - mean * mean))
+        c.cx = sd // reuse the slot as a flag holder
+      }
+      const flat = new Set(cc.comps.filter((c) => c.area >= n * 0.0008 && c.cx < 4).map((c) => c.label))
+      for (let i = 0; i < n; i++) if (flat.has(cc.labels[i])) lab[i] = L.none
+    }
   } else {
     for (let i = 0; i < n; i++) if (img.data[i * 4 + 3] < 20) lab[i] = L.none
   }
@@ -260,9 +294,9 @@ function diffMask(a: Img, b: Img, thr: number): Mask {
   return open(m, a.w, a.h, 1)
 }
 
-function alignVariant(orig: Img, v: Img): Img {
+function alignVariant(orig: Img, v: Img, edges = false): Img {
   const r = resizeImg(v, orig.w, orig.h)
-  const { dx, dy } = findShift(orig, r, 12)
+  const { dx, dy } = edges ? findShiftEdges(orig, r, 12) : findShift(orig, r, 12)
   return shiftImg(r, dx, dy)
 }
 
@@ -283,35 +317,39 @@ const PRIO: Record<number, number> = {
   [L.headAcc]: 6
 }
 
-/** Border-connected pixels that look like the paper colour (median of the image border). */
-function paperMask(img: Img, thr = 36): { mask: Mask; color: [number, number, number] } {
+/** True when the image border is a plain backdrop (flat colour or smooth gradient), not scenery. */
+function plainBorder(img: Img): boolean {
   const { w, h } = img
+  const ring: number[] = []
+  for (let x = 0; x < w; x++) ring.push(x)
+  for (let y = 1; y < h; y++) ring.push(y * w + w - 1)
+  for (let x = w - 2; x >= 0; x--) ring.push((h - 1) * w + x)
+  for (let y = h - 2; y > 0; y--) ring.push(y * w)
+  let calm = 0
+  for (let k = 0; k + 4 < ring.length; k++) {
+    const a = ring[k] * 4
+    const c = ring[k + 4] * 4
+    const d = Math.abs(img.data[a] - img.data[c]) + Math.abs(img.data[a + 1] - img.data[c + 1]) + Math.abs(img.data[a + 2] - img.data[c + 2])
+    if (d < 12) calm++
+  }
+  return calm > (ring.length - 4) * 0.85
+}
+
+/**
+ * Background pixels of the part map that reach the frame through passages at least ~2r px wide.
+ * A thin sliver of grey (a mis-painted shirt or zipper touching the background) does not make a region background.
+ */
+function wideBorderConnected(pmNone: Mask, w: number, h: number, r = 5, recon = r + 3): Mask {
   const n = w * h
-  const rs: number[] = []
-  const gs: number[] = []
-  const bs: number[] = []
-  const take = (x: number, y: number) => {
-    const j = (y * w + x) * 4
-    rs.push(img.data[j])
-    gs.push(img.data[j + 1])
-    bs.push(img.data[j + 2])
-  }
-  for (let x = 0; x < w; x += 3) take(x, 0), take(x, h - 1)
-  for (let y = 0; y < h; y += 3) take(0, y), take(w - 1, y)
-  const med = (a: number[]) => a.sort((p, q) => p - q)[a.length >> 1]
-  const ref: [number, number, number] = [med(rs), med(gs), med(bs)]
-  const like = new Uint8Array(n)
-  for (let i = 0; i < n; i++) {
-    const j = i * 4
-    const d = Math.abs(img.data[j] - ref[0]) + Math.abs(img.data[j + 1] - ref[1]) + Math.abs(img.data[j + 2] - ref[2])
-    like[i] = d < thr ? 1 : 0
-  }
-  const { labels, comps } = components(like, w, h)
+  const core = open(pmNone, w, h, r)
+  const cc = components(core, w, h)
   const border = new Set<number>()
-  for (const c of comps) if (c.x0 === 0 || c.y0 === 0 || c.x1 === w - 1 || c.y1 === h - 1) border.add(c.label)
-  const mask = new Uint8Array(n)
-  for (let i = 0; i < n; i++) if (border.has(labels[i])) mask[i] = 1
-  return { mask, color: ref }
+  for (const c of cc.comps) if (c.x0 === 0 || c.y0 === 0 || c.x1 === w - 1 || c.y1 === h - 1) border.add(c.label)
+  let m: Mask = new Uint8Array(n)
+  for (let i = 0; i < n; i++) if (border.has(cc.labels[i])) m[i] = 1
+  // geodesic reconstruction inside the grey, a few px (gives back the thin margins the opening shaved off)
+  for (let k = 0; k < recon; k++) m = and(dilate(m, w, h, 1), pmNone)
+  return m
 }
 
 /** Dark pixels (lineart) relative to a reference luminance. */
@@ -368,33 +406,111 @@ export async function buildModel(input: BuildInput, progress: Progress = () => {
     for (let i = 0; i < n; i += 7) if (O.data[i * 4 + 3] < 250) transparent++
     alphaKnown = transparent > n / 7 / 50
   }
-  const paper = alphaKnown ? null : paperMask(O)
   let lab: Uint8Array
   if (input.partmap) {
-    const pm = alignVariant(O, input.partmap)
+    const pm = alignVariant(O, input.partmap, true)
     lab = majority(classify(pm), w, h)
-    // background = grey connected to the border, confirmed by the image itself (so a zipper or a dark strand
-    // that the part map painted grey and that touches the frame edge does not become a hole)
-    const grey = maskOf(lab, L.none)
-    const { labels, comps } = components(grey, w, h)
-    const border = new Set<number>()
-    for (const c of comps) if (c.x0 === 0 || c.y0 === 0 || c.x1 === w - 1 || c.y1 === h - 1) border.add(c.label)
-    const nearPaper = paper ? dilate(paper.mask, w, h, 2) : null
-    // enclosed grey (gaps between strands, between arm and body) is background only where the paper shows through
-    const paperLike = (i: number) => {
-      const j = i * 4
-      const c = paper!.color
-      return Math.abs(O.data[j] - c[0]) + Math.abs(O.data[j + 1] - c[1]) + Math.abs(O.data[j + 2] - c[2]) < 30
+    const pmNone = maskOf(lab, L.none)
+    const bgConn = alphaKnown ? pmNone : wideBorderConnected(pmNone, w, h)
+    // local backdrop model: smooth extrapolation of confident background (handles gradients and soft lighting)
+    const plain = !alphaKnown && plainBorder(O)
+    if (!alphaKnown && !plain) notes.push('busy-background')
+    let bgLike: Mask | null = null
+    if (plain) {
+      const sure = erode(bgConn, w, h, 6)
+      if (count(sure) > n * 0.02) {
+        const Bk = inpaintCopy(O, sure, new Uint8Array(n).fill(1))
+        bgLike = new Uint8Array(n)
+        for (let i = 0; i < n; i++) {
+          const j = i * 4
+          const d = Math.abs(O.data[j] - Bk.data[j]) + Math.abs(O.data[j + 1] - Bk.data[j + 1]) + Math.abs(O.data[j + 2] - Bk.data[j + 2])
+          if (d < 36) bgLike[i] = 1
+        }
+      }
     }
+    // scenery backdrop: grey that is boxed in by the character (fg left and right, above and below — a V-neck the
+    // part map forgot to paint) and looks nothing like the scenery extrapolated into it is foreground
+    let busyFg: Mask | null = null
+    if (!alphaKnown && !bgLike) {
+      const boxed = new Uint8Array(n)
+      {
+        const lr = new Uint8Array(n)
+        for (let y = 0; y < h; y++) {
+          let seen = false
+          for (let x = 0; x < w; x++) {
+            const i = y * w + x
+            if (!pmNone[i]) seen = true
+            else if (seen) lr[i] = 1
+          }
+          seen = false
+          for (let x = w - 1; x >= 0; x--) {
+            const i = y * w + x
+            if (!pmNone[i]) seen = true
+            else if (!seen) lr[i] = 0
+          }
+        }
+        for (let x = 0; x < w; x++) {
+          let seen = false
+          const ud = new Uint8Array(h)
+          for (let y = 0; y < h; y++) {
+            const i = y * w + x
+            if (!pmNone[i]) seen = true
+            else if (seen) ud[y] = 1
+          }
+          seen = false
+          for (let y = h - 1; y >= 0; y--) {
+            const i = y * w + x
+            if (!pmNone[i]) seen = true
+            else if (seen && ud[y] && lr[i]) boxed[i] = 1
+          }
+        }
+      }
+      const outer = and(pmNone, sub(new Uint8Array(n).fill(1), boxed))
+      busyFg = new Uint8Array(n)
+      if (count(outer) > n * 0.02) {
+        const Bs = inpaintCopy(O, erode(outer, w, h, 3), new Uint8Array(n).fill(1))
+        const dOuter = distanceFrom(outer, w, h)
+        const cand = new Uint8Array(n)
+        for (let i = 0; i < n; i++) {
+          if (!boxed[i] || dOuter[i] <= 6) continue
+          const j = i * 4
+          const d = Math.abs(O.data[j] - Bs.data[j]) + Math.abs(O.data[j + 1] - Bs.data[j + 1]) + Math.abs(O.data[j + 2] - Bs.data[j + 2])
+          if (d > 60) cand[i] = 1
+        }
+        const cc = components(close(cand, w, h, 2), w, h)
+        const keep = new Set(cc.comps.filter((c) => c.area > n * 0.0005).map((c) => c.label))
+        let m: Mask = new Uint8Array(n)
+        for (let i = 0; i < n; i++) if (keep.has(cc.labels[i])) m[i] = 1
+        for (let k = 0; k < 9; k++) m = and(dilate(m, w, h, 1), boxed)
+        // then flood outwards through grey that still does not look like the scenery (collar tips near the edge)
+        if (keep.size) {
+          const unlike = new Uint8Array(n)
+          for (let i = 0; i < n; i++) {
+            if (!pmNone[i]) continue
+            const j = i * 4
+            if (Math.abs(O.data[j] - Bs.data[j]) + Math.abs(O.data[j + 1] - Bs.data[j + 1]) + Math.abs(O.data[j + 2] - Bs.data[j + 2]) > 45) unlike[i] = 1
+          }
+          for (let k = 0; k < 24; k++) m = or(m, and(dilate(m, w, h, 1), unlike))
+        }
+        busyFg = m
+        if (keep.size) notes.push('partmap-grey-fixed')
+      }
+    }
+    // background = grey that reaches the frame, confirmed by the image where the backdrop is plain
+    // (a zipper or a dark strand painted grey is not a hole); enclosed grey only where the backdrop shows through
+    const nearBg = bgLike ? dilate(and(bgLike, bgConn), w, h, 2) : null
     for (let i = 0; i < n; i++) {
       if (lab[i] !== L.none) continue
-      const bg = alphaKnown ? O.data[i * 4 + 3] < 128 : border.has(labels[i]) ? nearPaper![i] === 1 : paperLike(i)
+      let bg: boolean
+      if (alphaKnown) bg = O.data[i * 4 + 3] < 128
+      else if (!bgLike) bg = bgConn[i] === 1 && !busyFg![i]
+      else bg = bgConn[i] ? nearBg![i] === 1 : bgLike[i] === 1
       if (!bg) lab[i] = L.unknown
     }
-    // part map slightly too fat: paper-coloured pixels right next to the background are background
-    if (paper) {
+    // part map slightly too fat: backdrop-coloured pixels right next to the background are background
+    if (bgLike) {
       const nearNone = dilate(maskOf(lab, L.none), w, h, 4)
-      for (let i = 0; i < n; i++) if (paper.mask[i] && nearNone[i] && lab[i] !== L.none) lab[i] = L.none
+      for (let i = 0; i < n; i++) if (bgLike[i] && nearNone[i] && lab[i] !== L.none && lumaAt(O, i) > 60) lab[i] = L.none
     }
     // tiny islands -> unknown
     for (const id of [L.hair, L.face, L.neck, L.eye, L.brow, L.mouth, L.headAcc, L.body, L.skin]) {
@@ -409,15 +525,10 @@ export async function buildModel(input: BuildInput, progress: Progress = () => {
     growRegions(O, lab, L.unknown, PRIO)
     for (let i = 0; i < n; i++) if (lab[i] === L.unknown) lab[i] = L.none
     if (alphaKnown) for (let i = 0; i < n; i++) if (O.data[i * 4 + 3] < 16) lab[i] = L.none
-    // gaps between hair strands that the part map painted as hair: paper-coloured pockets ringed by lineart
-    if (paper) {
-      const pc = paper.color
+    // gaps between hair strands that the part map painted as hair: backdrop-coloured pockets ringed by lineart
+    if (bgLike) {
       const pocket = new Uint8Array(n)
-      for (let i = 0; i < n; i++) {
-        if (lab[i] !== L.hair) continue
-        const j = i * 4
-        if (Math.abs(O.data[j] - pc[0]) + Math.abs(O.data[j + 1] - pc[1]) + Math.abs(O.data[j + 2] - pc[2]) < 45) pocket[i] = 1
-      }
+      for (let i = 0; i < n; i++) if (lab[i] === L.hair && bgLike[i]) pocket[i] = 1
       const cc = components(pocket, w, h)
       const dark = new Uint32Array(cc.comps.length + 1)
       const edge = new Uint32Array(cc.comps.length + 1)
@@ -433,7 +544,9 @@ export async function buildModel(input: BuildInput, progress: Progress = () => {
         if (lumaAt(O, i) < 110) dark[s]++
         if (lab[i] === L.none) touch[s] = 1
       }
-      const holes = new Set(cc.comps.filter((c) => c.area >= 5 && (dark[c.label] > edge[c.label] * 0.3 || touch[c.label] === 1)).map((c) => c.label))
+      // dark hair has backdrop-coloured highlights ringed by dark hair: there only pockets open to the background count
+      const lightHair = meanLuma(O, maskOf(lab, L.hair)) > 110
+      const holes = new Set(cc.comps.filter((c) => c.area >= 5 && (touch[c.label] === 1 || (lightHair && dark[c.label] > edge[c.label] * 0.3))).map((c) => c.label))
       if (holes.size) for (let i = 0; i < n; i++) if (holes.has(cc.labels[i])) lab[i] = L.none
     }
   } else {
