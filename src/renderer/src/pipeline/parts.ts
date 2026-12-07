@@ -916,6 +916,11 @@ export async function buildFromParts(input: PartsInput, progress: Progress = () 
           const dIn = distanceFrom(notF, w, h)
           const near = dilate(fm, w, h, margin * 4)
           const clearD = margin * 2
+          // (only with side locks long enough to swing: short hair moves with the head, and back hair kept under it
+          // would peek out beside the jaw on a turn)
+          const fbb = bbox(fm, w, h)
+          const longSide = !!fbb && fbb.y + fbb.h > chinY + lowerH * 0.8
+          const hidden = longSide ? erode(alphaMask(front, 200), w, h, 1) : new Uint8Array(n)
           for (let y = 0; y < yEnd; y++) {
             if (y < yCrown) {
               for (let x = 0; x < w; x++) {
@@ -940,7 +945,12 @@ export async function buildFromParts(input: PartsInput, progress: Progress = () 
             const allow = -margin * 1.5 + margin * 8.5 * t * t * (3 - 2 * t)
             // only next to the front hair: hair standing well clear of it (a twin tail) keeps its own outline, else
             // the row where this rule ends cuts straight across it
-            for (let x = 0; x < w; x++) if ((x < xl - allow || x > xr + allow) && dOut[y * w + x] < clearD) z[y * w + x] = 0
+            // back hair fully hidden under the front hair stays (it becomes plain under-hair later): cut away, the
+            // backdrop would show in a strip beside the face whenever a side lock swings in
+            for (let x = 0; x < w; x++) {
+              const i = y * w + x
+              if ((x < xl - allow || x > xr + allow) && dOut[i] < clearD && !hidden[i]) z[i] = 0
+            }
           }
         }
         clip(back, z)
@@ -1073,6 +1083,32 @@ export async function buildFromParts(input: PartsInput, progress: Progress = () 
         for (let i = 0; i < n; i++) if (am[i] && zone[i]) on++
         const q = drawn ? on / drawn : 0
         notes.push(`q:acc:${q.toFixed(2)}`)
+        // a drawn piece that touches real head wear and matches the illustration where it lies stays whole: animal
+        // ears and the like are often painted "hair" in the part map, and cutting them to it leaves only a scrap
+        const keepWhole = new Set<number>()
+        if (fgO) {
+          const cc = components(am, w, h)
+          for (const c of cc.comps) {
+            if (c.area < n * 0.0003) continue
+            let inZ = 0
+            let inFg = 0
+            let diff = 0
+            for (let i = 0; i < n; i++) {
+              if (cc.labels[i] !== c.label) continue
+              if (zone[i]) inZ++
+              if (fgO[i]) inFg++
+              const j = i * 4
+              diff += Math.abs(A.data[j] - O.data[j]) + Math.abs(A.data[j + 1] - O.data[j + 1]) + Math.abs(A.data[j + 2] - O.data[j + 2])
+            }
+            if (inZ >= c.area * 0.1 && inFg >= c.area * 0.9 && diff / c.area < 90) keepWhole.add(c.label)
+          }
+          if (keepWhole.size) {
+            for (let i = 0; i < n; i++) if (keepWhole.has(cc.labels[i])) zone[i] = 1
+            // the soft rim around a kept piece
+            const kz = dilate(zone, w, h, 2)
+            for (let i = 0; i < n; i++) zone[i] = kz[i]
+          }
+        }
         for (let i = 0; i < n; i++) if (!zone[i]) A.data[i * 4 + 3] = 0
         // a drawing that is mostly something else (the whole character, hair) is not used: the head wear is then cut
         // from the illustration below, exactly as drawn there
@@ -1080,9 +1116,30 @@ export async function buildFromParts(input: PartsInput, progress: Progress = () 
       } else if (drawn < n * 0.0004) A = null
     }
     // the illustration has head wear but no usable drawing of it: cut it from the illustration so it is not lost
+    // ...unless the drawn hair already carries it (a hair tie drawn with the ponytail): a piece cut from the
+    // illustration brings the backdrop along its edge and would only double what the hair shows
+    let inHair = 0
     if (!A && accO) {
+      let tot = 0
+      for (let i = 0; i < n; i++) {
+        if (!accO[i]) continue
+        tot++
+        if ((front && front.data[i * 4 + 3] >= 128) || (back && back.data[i * 4 + 3] >= 128)) inHair++
+      }
+      if (inHair >= tot * 0.7) notes.push('acc-in-hair')
+      else inHair = 0
+    }
+    if (!A && accO && !inHair) {
       A = cloneImg(O)
-      const soft = smoothAlpha(dilate(accO, w, h, 1), w, h, 0.9, 1.8)
+      // only what the hairless drawing does not have: the part map's head wear often takes in the ear or skin beside
+      // a hair tie, which would then float as a loose piece
+      const own = new Uint8Array(n)
+      for (let i = 0; i < n; i++) {
+        const j = i * 4
+        const d = N.data[j + 3] < 128 ? 999 : Math.abs(O.data[j] - N.data[j]) + Math.abs(O.data[j + 1] - N.data[j + 1]) + Math.abs(O.data[j + 2] - N.data[j + 2])
+        own[i] = accO[i] && d > 60 ? 1 : 0
+      }
+      const soft = smoothAlpha(dilate(own, w, h, 1), w, h, 0.9, 1.8)
       for (let i = 0; i < n; i++) A.data[i * 4 + 3] = Math.round(A.data[i * 4 + 3] * soft[i])
       notes.push('acc-from-illustration')
     }
@@ -1120,6 +1177,8 @@ export async function buildFromParts(input: PartsInput, progress: Progress = () 
   // thin strands of the back hair lying right under the front locks are those locks drawn a second time: when a lock
   // swings, its twin stays behind as a loose strand and a doubled outline. The body of the back hair stays.
   if (back && front) {
+    const before = new Uint8Array(n)
+    for (let i = 0; i < n; i++) before[i] = back.data[i * 4 + 3]
     const r = Math.max(4, Math.round(faceW * 0.035))
     const thick = dilate(erode(alphaMask(back, 128), w, h, r), w, h, r + 2)
     const cover = dilate(alphaMask(front, 128), w, h, 2)
@@ -1146,9 +1205,46 @@ export async function buildFromParts(input: PartsInput, progress: Progress = () 
       back.data[i * 4 + 3] = 0
       cut++
     }
-    const deep = erode(alphaMask(front, 200), w, h, 2)
+    // what lies inside the remaining back hair's outline comes back (as plain under-hair, below): removed, it would
+    // open a see-through gap beside the face when the lock above swings. Only tips standing out past it stay away.
+    {
+      const kept = alphaMask(back, 128)
+      const shape = fillHoles(close(kept, w, h, Math.max(6, Math.round(faceW * 0.08))), w, h)
+      let back2 = 0
+      for (let i = 0; i < n; i++)
+        if (!back.data[i * 4 + 3] && before[i] && shape[i]) {
+          back.data[i * 4 + 3] = before[i]
+          back2++
+          cut--
+        }
+      if (back2) notes.push(`back-refill:${back2}`)
+    }
+    // beside the face, under the front hair, where neither back hair nor the hairless character is: when a side
+    // lock swings in, the backdrop would show there. Fill it with plain under-hair taken from the front hair.
+    const fbb = bbox(alphaMask(front, 128), w, h)
+    if (hairO && fbb && fbb.y + fbb.h > chinY + lowerH * 0.8) {
+      const hid = erode(alphaMask(front, 200), w, h, 1)
+      const yMax = Math.round(chinY - lowerH * 0.1)
+      const gap = new Uint8Array(n)
+      let gn = 0
+      for (let i = 0; i < n; i++) {
+        if (((i / w) | 0) > yMax) break
+        if (hid[i] && hairO[i] && !Nm[i] && back.data[i * 4 + 3] < 128) (gap[i] = 1), gn++
+      }
+      if (gn > 50) {
+        const tmp = cloneImg(front)
+        flattenLines(tmp, gap, w, h, Math.max(6, Math.round(faceW * 0.03)), 0.86)
+        for (let i = 0; i < n; i++)
+          if (gap[i]) {
+            back.data.set(tmp.data.subarray(i * 4, i * 4 + 3), i * 4)
+            back.data[i * 4 + 3] = 255
+          }
+        notes.push(`back-under:${gn}`)
+      }
+    }
+    const deep = erode(alphaMask(front, 200), w, h, 1)
     for (let i = 0; i < n; i++) deep[i] = deep[i] && back.data[i * 4 + 3] ? 1 : 0
-    flattenLines(back, deep, w, h, Math.max(6, Math.round(faceW * 0.03)))
+    flattenLines(back, deep, w, h, Math.max(6, Math.round(faceW * 0.03)), 0.86)
     if (cut > n * 0.0005) notes.push(`back-twins:${cut}`)
   }
   const out: BuiltLayer[] = []
@@ -1331,8 +1427,14 @@ export async function buildFromParts(input: PartsInput, progress: Progress = () 
             }
           return k
         }
-        let host = hosts.find((l) => l.meta.clump!.kind !== 'base' && covers(l))
-        if (!host) {
+        // hats and animal ears stand up past the top of the hair: they belong to the head, not to a swinging lock
+        const fTop = (() => {
+          const fl = out.filter((l) => l.meta.role === 'hairFront')
+          return fl.length ? Math.min(...fl.map((l) => l.meta.rect.y)) : Infinity
+        })()
+        const onHead = c.y0 < fTop - faceW * 0.02
+        let host = onHead ? undefined : hosts.find((l) => l.meta.clump!.kind !== 'base' && covers(l))
+        if (!host && !onHead) {
           // the back hair lies under every piece on the head: a front lock wins once it holds a fair share
           const best = (kinds: string[]) =>
             hosts
@@ -1340,11 +1442,15 @@ export async function buildFromParts(input: PartsInput, progress: Progress = () 
               .map((l) => [l, overlap(l)] as const)
               .sort((a, b) => b[1] - a[1])[0]
           const fb = best(['side'])
+          const gb = best(['bangs'])
           const bb = best(['back'])
           if (fb && fb[1] > 20 && fb[1] >= (bb?.[1] ?? 0) * 0.35) host = fb[0]
+          // a tie sitting on a lock of the bangs group (a ponytail drawn with the front hair) goes with it when that
+          // lock lies under most of it
+          else if (gb && gb[1] > 20 && gb[1] >= (bb?.[1] ?? 0) * 0.6) host = gb[0]
         }
-        host ??= hosts.find(covers)
-        if (!host && hosts.length)
+        if (!onHead) host ??= hosts.find(covers)
+        if (!host && !onHead && hosts.length)
           host = hosts.reduce((a, l) => (Math.hypot(l.meta.clump!.root.x - at.x, l.meta.clump!.root.y - at.y) < Math.hypot(a.meta.clump!.root.x - at.x, a.meta.clump!.root.y - at.y) ? l : a))
         // a tie on a side lock (the ribbon of a twin tail) is where that lock really hangs from: it swings from
         // below the tie, so its top never slides out from under the ribbon and shows its cut edge
