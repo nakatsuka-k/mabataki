@@ -173,13 +173,14 @@ export function transformPoint(
     x = rig.neck.x + (x - rig.neck.x) * (1 + 0.004 * pose.breath * w)
   }
 
-  // body sway around the hip
-  if (pose.bodyRoll !== 0) {
-    const p = rot({ x, y }, rig.hip, pose.bodyRoll)
+  // body sway around the hip; on a full-body model the legs stand on the floor, eased in from the hip to the knees
+  const plantW = rig.plant && group !== 'head' ? smooth(rig.hip.y + (model.height - rig.hip.y) * 0.45, rig.hip.y, py) : 1
+  if (pose.bodyRoll !== 0 && plantW > 0) {
+    const p = rot({ x, y }, rig.hip, pose.bodyRoll * plantW)
     x = p.x
     y = p.y
   }
-  x += pose.bodyX
+  x += pose.bodyX * plantW
 
   // squash & stretch around the bottom center, then lift
   const by = model.height
@@ -397,6 +398,14 @@ export function deformLayer(model: MbModel, layer: MbLayer, mesh: Mesh, pose: Po
     deformPinned(model, layer, mesh, pose)
     return
   }
+  // an arm turns about its shoulder first (eased in over the top of the arm, which stays under the sleeve seam)
+  const arm = layer.arm
+  let armA = 0
+  let armL = 1
+  if (arm && arm.swing !== false) {
+    armA = pose.arms?.[layer.side === 'R' ? 1 : 0] ?? 0
+    armL = Math.max(20, Math.hypot(arm.hand.x - arm.shoulder.x, arm.hand.y - arm.shoulder.y))
+  }
   const hair = layer.physics ? pose.hair[layer.id] : undefined
   const chains = layer.physics?.chains
 
@@ -404,7 +413,13 @@ export function deformLayer(model: MbModel, layer: MbLayer, mesh: Mesh, pose: Po
     const rx = rest[i * 2] + shiftX
     let ry = rest[i * 2 + 1] + shiftY
     if (localScaleY !== 1) ry = localPivotY + (ry - localPivotY) * localScaleY
-    const lx = localScaleX !== 1 ? localPivotX + (rx - localPivotX) * localScaleX : rx
+    let lx = localScaleX !== 1 ? localPivotX + (rx - localPivotX) * localScaleX : rx
+    if (armA) {
+      const t = Math.hypot(lx - arm!.shoulder.x, ry - arm!.shoulder.y) / armL
+      const q = rot({ x: lx, y: ry }, arm!.shoulder, armA * smooth(0.04, 0.3, t))
+      lx = q.x
+      ry = q.y
+    }
     const depth = layer.role === 'hairBack' || layer.role === 'hairAcc' ? backDepth(layer.depth) : layer.depth
     const p = transformPoint(model, layer.group, depth, lx, ry, pose)
     if (layer.role === 'hairBack' || layer.role === 'hairAcc') wrapBackHair(model, p, rx, ry, pose)

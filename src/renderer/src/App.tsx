@@ -16,6 +16,7 @@ export default function App() {
     window.mb.settings.get().then((r: { settings: never; keys: never; platform: string; version: string }) => {
       set({ settings: r.settings, keys: r.keys, platform: r.platform, version: r.version })
       live.idleMode = (r.settings as { idleMode?: typeof live.idleMode }).idleMode ?? 'mouse'
+      live.frame = (r.settings as { frame?: typeof live.frame }).frame ?? 'full'
       const lang = (r.settings as { lang?: string }).lang
       startI18n(EN as Record<string, string>, lang === 'ja' || lang === 'en' ? lang : navigator.language.toLowerCase().startsWith('ja') ? 'ja' : 'en')
     })

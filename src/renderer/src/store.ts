@@ -13,6 +13,7 @@ export interface Settings {
   globalHotkeys: boolean
   onboarded: boolean
   idleMode?: 'mouse' | 'auto' | 'off'
+  frame?: 'full' | 'bust' | 'face'
   lang?: '' | 'ja' | 'en'
 }
 

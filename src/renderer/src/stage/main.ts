@@ -13,6 +13,8 @@ const canvas = document.getElementById('c') as HTMLCanvasElement
 const msg = document.getElementById('msg') as HTMLDivElement
 const fit = parseFloat(q.get('fit') ?? (overlay ? '0.96' : '0.92'))
 const player = new Player(canvas, { fit, anchor: (q.get('anchor') as 'bottom' | 'center') ?? 'bottom' })
+const qf = q.get('frame')
+if (qf === 'bust' || qf === 'face') player.framing = qf
 const bg = q.get('bg')
 if (bg) document.body.style.background = bg.startsWith('#') || /^[a-z]+$/.test(bg) ? bg : `#${bg}`
 let lastPose = 0
@@ -52,6 +54,8 @@ function onMessage(raw: string) {
   const m = JSON.parse(raw)
   if (m.type === 'pose') {
     player.externalPose = decodePose(m)
+    // the studio's choice wins over the URL while it streams
+    if (!qf && (m.f === 'full' || m.f === 'bust' || m.f === 'face')) player.framing = m.f
     lastPose = performance.now()
   } else if (m.type === 'model') loadModel(m.id)
 }

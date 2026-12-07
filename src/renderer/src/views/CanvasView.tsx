@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Player } from '../engine/player'
 import type { Vec2 } from '../engine/types'
-import { broadcast, feedInput } from '../live'
+import { broadcast, feedInput, live } from '../live'
 import { player, useApp, type CanvasBg } from '../store'
 import { Icon } from '../ui'
 
@@ -47,6 +47,8 @@ export default function CanvasView() {
   useEffect(() => {
     const p = player.current
     if (p) p.renderer.highlightLayer = mode === 'layers' ? selected : null
+    // the 配信 tab previews what the stream shows
+    if (p) p.framing = mode === 'live' ? live.frame : 'full'
   }, [selected, mode])
 
   // overlay re-render for rig handles
@@ -159,7 +161,7 @@ export default function CanvasView() {
       { k: 'faceCenter', at: r.faceCenter, label: '顔の中心' },
       { k: 'faceRadius', at: { x: r.faceCenter.x + r.faceRadius.x, y: r.faceCenter.y + r.faceRadius.y }, label: '顔の大きさ' },
       { k: 'neck', at: r.neck, label: '首（回転の軸）' },
-      { k: 'hip', at: r.hip, label: '腰（ゆれの軸）' },
+      { k: 'hip', at: r.hip, label: r.plant ? '腰（上半身の軸・下は固定）' : '腰（ゆれの軸）' },
       { k: 'eyeLine', at: { x: r.faceCenter.x - r.faceRadius.x * 1.4, y: r.eyeLine }, label: '目の高さ' }
     )
   }

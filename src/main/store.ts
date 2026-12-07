@@ -21,6 +21,7 @@ export interface Settings {
   onboarded: boolean
   /** without a camera: 'mouse' = look at the desktop cursor, 'auto' = act on its own (おまかせ), 'off' = still */
   idleMode: 'mouse' | 'auto' | 'off'
+  frame: 'full' | 'bust' | 'face'
   /** UI language; '' = follow the system */
   lang: '' | 'ja' | 'en'
 }
@@ -41,6 +42,7 @@ export const defaultSettings: Settings = {
   globalHotkeys: true,
   onboarded: false,
   idleMode: 'mouse',
+  frame: 'full',
   lang: ''
 }
 

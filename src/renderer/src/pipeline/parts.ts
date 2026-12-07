@@ -48,6 +48,8 @@ export interface PartsInput extends Omit<BuildInput, 'original'> {
   hairBack?: Img
   /** Neck (extended up behind the chin) and everything below, on the key backdrop. */
   body?: Img
+  /** The body without its arms (the torso behind them drawn in): the arms become their own layers. */
+  bodyNoArms?: Img
   /** Part map of the illustration itself: drawn hair is kept inside the hair it shows (image models invent strands). */
   partmapOrig?: Img
   /** Things worn in the hair or on the head (ribbons, clips, hats, animal ears), drawn alone. */
@@ -665,7 +667,7 @@ function composite(w: number, h: number, layers: BuiltLayer[]): Img {
       for (let x = 0; x < l.img.w; x++) if (x + rx < w && y + ry < h) white[(y + ry) * w + x + rx] = Math.max(white[(y + ry) * w + x + rx], l.img.data[(y * l.img.w + x) * 4 + 3])
   }
   for (const l of layers) {
-    if (l.meta.role !== 'body' && l.meta.role !== 'hairBack' && l.meta.role !== 'hairFront' && l.meta.role !== 'face' && l.meta.role !== 'eye' && l.meta.role !== 'iris' && l.meta.role !== 'mouth' && l.meta.role !== 'hairAcc') continue
+    if (l.meta.role !== 'body' && l.meta.role !== 'legs' && l.meta.role !== 'arm' && l.meta.role !== 'hairBack' && l.meta.role !== 'hairFront' && l.meta.role !== 'face' && l.meta.role !== 'eye' && l.meta.role !== 'iris' && l.meta.role !== 'mouth' && l.meta.role !== 'hairAcc') continue
     const { x: rx, y: ry } = l.meta.rect
     const s = l.img
     for (let y = 0; y < s.h; y++)
@@ -754,6 +756,8 @@ export async function buildFromParts(input: PartsInput, progress: Progress = () 
   const belowChin = new Uint8Array(n)
   for (let i = Math.max(0, Math.round(chinY + lowerH * 0.2)) * w; i < n; i++) belowChin[i] = Nm[i]
   const B = input.body ? registerPart(O, input.body, input.key, refN, { allow: dilate(Nm, w, h, 3), cover: belowChin }, notes, 'body') : null
+  // the body without its arms: arms are told apart by colour, so it must sit exactly on the regular body
+  let T = B && input.bodyNoArms ? registerPart(O, input.bodyNoArms, input.key, refN, { allow: dilate(Nm, w, h, 3), cover: belowChin }, notes, 'arms') : null
   const hairWhere = (behind: boolean) => (hairO ? { allow: behind ? or(dilate(hairO, w, h, 3), Nm) : dilate(hairO, w, h, 3), cover: hairO } : undefined)
   let back = input.hairBack ? registerPart(O, input.hairBack, input.key, refO, hairWhere(true), notes, 'back') : null
   let front: Img | null = null
@@ -982,6 +986,7 @@ export async function buildFromParts(input: PartsInput, progress: Progress = () 
         else allowed[i] = 1
       }
     clip(B, allowed)
+    if (T) clip(T, allowed)
   }
 
   // hair the illustration shows but no drawn part covers (the model drew twin tails thinner, or a lock in a
@@ -1054,6 +1059,158 @@ export async function buildFromParts(input: PartsInput, progress: Progress = () 
     const cut = cutout(src, a)
     if (!cut) return null
     return { meta: { id: `${role}-${seq++}`, name, role, group: role === 'body' ? 'body' : 'head', rect: cut.rect, depth, visible: true, opacity: 1, ...extra }, img: cut.img }
+  }
+  /**
+   * The body as several layers, the Live2D way: arms on their own (they swing from the shoulders) over the torso drawn
+   * without them, and on a full-body figure the legs apart from the upper body (they stay on the floor). The layers meet
+   * where both move alike, so no seam opens.
+   */
+  const bodyLayers = (Bimg: Img): BuiltLayer[] => {
+    const res: BuiltLayer[] = []
+    const bm = alphaMask(Bimg, 128)
+    const bbB = bbox(bm, w, h)
+    // ---- arms: where the regular body differs from the armless one ----
+    let torso: Img = Bimg
+    const armLayers: BuiltLayer[] = []
+    // a drawing that does not sit on the body (reframed, a different figure) would change the torso: not used
+    const qArms = Number(notes.find((x) => x.startsWith('q:arms:'))?.split(':')[2] ?? 0)
+    if (T && qArms < 0.85) notes.push('arms-skip:fit')
+    if (T && qArms >= 0.85) {
+      const tm = alphaMask(T, 128)
+      const diff = new Uint8Array(n)
+      for (let i = 0; i < n; i++) {
+        if (!bm[i]) continue
+        const j = i * 4
+        const d = Math.abs(Bimg.data[j] - T.data[j]) + Math.abs(Bimg.data[j + 1] - T.data[j + 1]) + Math.abs(Bimg.data[j + 2] - T.data[j + 2])
+        if (!tm[i] || d > 80) diff[i] = 1
+      }
+      // lines that moved by a pixel are no arm: open the mask, then keep big pieces below the chin
+      const r = Math.max(2, Math.round(faceW * 0.015))
+      const opened = dilate(erode(diff, w, h, r), w, h, r)
+      const cc = components(opened, w, h)
+      const big = cc.comps.filter((c) => c.area > n * 0.003 && c.cy > chinY + lowerH * 0.4)
+      const total = big.reduce((a, c) => a + c.area, 0)
+      const bodyA = count(bm)
+      if (big.length && total > bodyA * 0.04 && total < bodyA * 0.45) {
+        // fill the gaps the opening cut into the arm (fingers, sleeve folds) and take its outline along
+        const keep = new Set(big.map((c) => c.label))
+        const am = new Uint8Array(n)
+        for (let i = 0; i < n; i++) if (keep.has(cc.labels[i])) am[i] = 1
+        const armM = and(dilate(fillHoles(close(am, w, h, r * 2), w, h), w, h, 2), bm)
+        const parts: { m: Uint8Array; side?: 'L' | 'R'; both: boolean }[] = []
+        const acc = components(armM, w, h)
+        const pieces = acc.comps.filter((c) => c.area > n * 0.002)
+        // one piece reaching across the middle = arms held together in front (hands clasped): one layer, no swing
+        const across = pieces.find((c) => c.x0 < faceCx - faceW * 0.25 && c.x1 > faceCx + faceW * 0.25)
+        if (across) {
+          const m = new Uint8Array(n)
+          for (let i = 0; i < n; i++) if (armM[i]) m[i] = 1
+          parts.push({ m, both: true })
+        } else
+          for (const sd of ['L', 'R'] as const) {
+            const m = new Uint8Array(n)
+            let k = 0
+            for (const c of pieces) {
+              if ((c.cx < faceCx) !== (sd === 'L')) continue
+              for (let i = 0; i < n; i++) if (acc.labels[i] === c.label) (m[i] = 1), k++
+            }
+            if (k > n * 0.002) parts.push({ m, side: sd, both: false })
+          }
+        // a real arm hangs from the shoulder: it starts near the neck and is long. Only hands or a stray piece of
+        // sleeve (the drawing kept the sleeves) would turn about a wrist and come apart from the sleeve.
+        const realArm = (m: Uint8Array) => {
+          const bb = bbox(m, w, h)
+          return !!bb && bb.y < chinY + lowerH * 1.6 && bb.h > lowerH * 1.8 && components(m, w, h).comps.filter((c) => c.area > n * 0.001).length === 1
+        }
+        if (!parts.every((pt) => pt.both || realArm(pt.m)) || (parts.length === 1 && !parts[0].both)) {
+          notes.push('arms-skip:shape')
+          parts.length = 0
+        }
+        if (parts.length) {
+          // the torso: the armless drawing, plus whatever of the regular body is neither arm nor covered by it
+          torso = cloneImg(T)
+          for (let i = 0; i < n; i++)
+            if (bm[i] && !armM[i] && T.data[i * 4 + 3] < 128) torso.data.set(Bimg.data.subarray(i * 4, i * 4 + 4), i * 4)
+          for (const pt of parts) {
+            const img = makeImg(w, h)
+            for (let i = 0; i < n; i++) if (pt.m[i]) img.data.set(Bimg.data.subarray(i * 4, i * 4 + 4), i * 4)
+            const bb = bbox(pt.m, w, h)!
+            // shoulder: middle of the arm's top rows; hand: middle of its bottom rows
+            const mid = (y0: number, y1: number) => {
+              let sx = 0
+              let k = 0
+              for (let y = y0; y <= y1; y++) for (let x = bb.x; x < bb.x + bb.w; x++) if (pt.m[y * w + x]) (sx += x), k++
+              return k ? sx / k : bb.x + bb.w / 2
+            }
+            const hgt = bb.h
+            const shoulder = { x: Math.round(mid(bb.y, bb.y + Math.round(hgt * 0.08))), y: Math.round(bb.y + hgt * 0.05) }
+            const hand = { x: Math.round(mid(bb.y + Math.round(hgt * 0.9), bb.y + hgt - 1)), y: bb.y + hgt }
+            const name = pt.both ? '両腕' : pt.side === 'L' ? '左腕' : '右腕'
+            const l = make(name, 'arm', img, 0.02, { side: pt.side, arm: { shoulder, hand, swing: !pt.both } })
+            if (l) armLayers.push(l)
+          }
+          notes.push(`arms:${parts.map((p) => (p.both ? 'both' : p.side)).join('')}`)
+        }
+      } else notes.push(`arms-skip:${(total / Math.max(1, bodyA)).toFixed(2)}`)
+    }
+    // ---- full figure: where the waist is, and whether there is enough below it to stand on ----
+    if (bbB) {
+      const bottom = bbB.y + bbB.h
+      const tmask = alphaMask(torso, 128)
+      let waist = Math.round(chinY + lowerH * 2.7)
+      // the narrowest row of the torso (without arms) between chest and hips (a minimum at the very top of the range
+      // is the armpit, not the waist)
+      const y0 = Math.round(chinY + lowerH * 2.2)
+      const y1 = Math.min(Math.round(chinY + lowerH * 4.5), bottom - Math.round(lowerH))
+      if (armLayers.length && y1 > y0 + 10) {
+        const wid: number[] = []
+        for (let y = y0; y <= y1; y++) {
+          let l = Math.round(faceCx)
+          let r = l
+          if (!tmask[y * w + l]) {
+            wid.push(Infinity)
+            continue
+          }
+          while (l > 0 && tmask[y * w + l - 1]) l--
+          while (r < w - 1 && tmask[y * w + r + 1]) r++
+          wid.push(r - l)
+        }
+        let best = Infinity
+        let bk = -1
+        for (let k = 4; k < wid.length - 4; k++) {
+          let s2 = 0
+          for (let q = -4; q <= 4; q++) s2 += wid[k + q]
+          if (s2 < best) (best = s2), (bk = k)
+        }
+        if (bk > 10 && bk < wid.length - 10) waist = y0 + bk
+      }
+      if (bottom - waist > lowerH * 1.6) {
+        rig.plant = true
+        rig.hip = { x: rig.hip.x, y: waist }
+        notes.push(`plant:${waist}`)
+        // the legs on their own layer, overlapping the upper body by a few pixels (both move alike there)
+        const up = makeImg(w, h)
+        const lo = makeImg(w, h)
+        const cut = waist + Math.round(lowerH * 0.3)
+        for (let i = 0; i < n; i++) {
+          const y = (i / w) | 0
+          if (y < cut + 2) up.data.set(torso.data.subarray(i * 4, i * 4 + 4), i * 4)
+          if (y >= cut - 2) lo.data.set(torso.data.subarray(i * 4, i * 4 + 4), i * 4)
+        }
+        const L1 = make('下半身', 'legs', lo, 0)
+        const L2 = make(armLayers.length ? '上半身' : '体', 'body', up, 0)
+        if (L1) res.push(L1)
+        if (L2) res.push(L2)
+        res.push(...armLayers)
+        for (const l of res) l.meta.group = 'body'
+        return res
+      }
+    }
+    const tl = make(armLayers.length ? '上半身' : '体', 'body', torso, 0)
+    if (tl) res.push(tl)
+    res.push(...armLayers)
+    for (const l of res) l.meta.group = 'body'
+    return res
   }
   const side = (m: Mask) => {
     let lx = 0
@@ -1313,9 +1470,9 @@ export async function buildFromParts(input: PartsInput, progress: Progress = () 
       if (dropped) notes.push('face-trimmed')
     }
     if (l.meta.role === 'body' && B) {
-      const b = make('体', 'body', B, 0)
-      if (b) {
-        out.push(b)
+      const bl = bodyLayers(B)
+      if (bl.length) {
+        out.push(...bl)
         continue
       }
     }

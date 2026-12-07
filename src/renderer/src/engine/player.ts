@@ -10,6 +10,9 @@ export interface PlayerOptions {
   anchor?: 'center' | 'bottom'
 }
 
+/** What part of the figure fills the view: all of it, from the waist up (bust shot), or the face. */
+export type Framing = 'full' | 'bust' | 'face'
+
 export function loadImageEl(src: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const img = new Image()
@@ -34,6 +37,7 @@ export class Player {
   onFrame: ((pose: Pose, dt: number) => void) | null = null
   /** When set, replaces the animator (used by the OBS stage receiving poses over the network). */
   externalPose: Pose | null = null
+  framing: Framing = 'full'
   private raf = 0
   private last = 0
   private opts: Required<PlayerOptions>
@@ -88,11 +92,34 @@ export class Player {
     if (!m) return
     const cw = c.clientWidth || 1
     const ch = c.clientHeight || 1
-    const base = Math.min((cw * this.opts.fit) / m.width, (ch * this.opts.fit) / m.height)
+    // the region to frame, in model pixels
+    const r = m.rig
+    const lowerH = r.faceRadius.y / 1.1
+    const chin = r.eyeLine + lowerH
+    let x0 = 0
+    let x1 = m.width
+    let y0 = 0
+    let y1 = m.height
+    if (this.framing !== 'full') {
+      y0 = Math.max(0, r.faceCenter.y - r.faceRadius.y * 2.0)
+      if (this.framing === 'face') {
+        y1 = Math.min(m.height, chin + lowerH * 1.4)
+        x0 = r.faceCenter.x - r.faceRadius.x * 2.6
+        x1 = r.faceCenter.x + r.faceRadius.x * 2.6
+      } else {
+        y1 = Math.min(m.height, r.plant ? r.hip.y + lowerH * 0.8 : chin + lowerH * 3.6)
+        x0 = Math.max(0, r.faceCenter.x - r.faceRadius.x * 4.2)
+        x1 = Math.min(m.width, r.faceCenter.x + r.faceRadius.x * 4.2)
+      }
+    }
+    const fw = x1 - x0
+    const fh = y1 - y0
+    const base = Math.min((cw * this.opts.fit) / fw, (ch * this.opts.fit) / fh)
     const zoom = base * this.userZoom
-    let cy = m.height / 2
-    if (this.opts.anchor === 'bottom') cy = m.height - ch / 2 / zoom
-    this.view = { cx: m.width / 2 - this.userPan.x / zoom, cy: cy - this.userPan.y / zoom, zoom }
+    let cy = (y0 + y1) / 2
+    // on a stream the figure stands on the bottom edge (a bust shot is cut off there, like a webcam picture)
+    if (this.opts.anchor === 'bottom') cy = (this.framing === 'full' ? m.height : y1) - ch / 2 / zoom
+    this.view = { cx: (x0 + x1) / 2 - this.userPan.x / zoom, cy: cy - this.userPan.y / zoom, zoom }
   }
 
   frame(dt: number) {

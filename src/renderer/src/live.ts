@@ -1,3 +1,5 @@
+export type Frame = 'full' | 'bust' | 'face'
+
 // Live input controller: camera + mic -> player input, and pose broadcast to OBS/overlay.
 import type { Pose } from './engine/animator'
 import { FaceTracker, type FaceFrame } from './tracking/face'
@@ -13,6 +15,8 @@ export const live = {
   manual: { yaw: 0, pitch: 0, gazeX: 0, gazeY: 0 },
   level: 0,
   broadcasting: true,
+  /** what the stream shows: the whole figure, from the waist up, or the face */
+  frame: 'full' as Frame,
   lastSend: 0,
   /** without a camera: look at the desktop cursor / act on its own / stay still */
   idleMode: 'mouse' as 'mouse' | 'auto' | 'off',
@@ -143,7 +147,9 @@ export function broadcast(pose: Pose) {
       p: [r(pose.yaw), r(pose.pitch), r(pose.roll), r(pose.eyeL), r(pose.eyeR), r(pose.mouth), r(pose.bodyRoll), r(pose.bodyX), r(pose.breath), r(pose.lift), r(pose.squash), r(pose.mouthWide), r(pose.gazeX), r(pose.gazeY)],
       e: pose.expressions,
       h: hair,
-      c: Object.fromEntries(Object.entries(pose.clumps ?? {}).map(([k, v]) => [k, [r(v[0]), r(v[1])]]))
+      c: Object.fromEntries(Object.entries(pose.clumps ?? {}).map(([k, v]) => [k, [r(v[0]), r(v[1])]])),
+      a: pose.arms ? [r(pose.arms[0]), r(pose.arms[1])] : undefined,
+      f: live.frame
     })
   )
 }

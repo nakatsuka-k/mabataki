@@ -360,5 +360,19 @@
  "いまの姿を PNG で": "Export current look as PNG",
  "顔に寄る（F）": "Close-up on face (F)",
  "顔に寄る / 全体": "Face close-up / whole",
- "元に戻す / やり直す": "Undo / redo"
+ "元に戻す / やり直す": "Undo / redo",
+ "下半身": "Lower body",
+ "腕": "Arm",
+ "腕のゆれ": "Arm swing",
+ "足を床につける": "Feet on the floor",
+ "全身の絵向け。腰より下は動かさず、上半身だけが腰を軸に揺れます。軸の高さは「基準点」の「腰」で調整できます": "For full-body art: below the hip stays still and only the upper body sways about it. Adjust the hip in Rig.",
+ "腰（上半身の軸・下は固定）": "Hip (upper body pivot, legs fixed)",
+ "上半身": "Upper body",
+ "腕なしの体": "Body without arms",
+ "左腕": "Left arm",
+ "右腕": "Right arm",
+ "両腕": "Both arms",
+ "映す範囲": "Framing",
+ "配信に映す範囲。全身の絵でも、上半身だけを大きく映せます（腰より下は画面の外に）": "What the stream shows. Even with full-body art you can show just the upper body, larger.",
+ "全身": "Full"
 }

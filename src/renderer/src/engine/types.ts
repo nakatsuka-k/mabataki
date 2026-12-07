@@ -5,7 +5,9 @@ export type Vec2 = { x: number; y: number }
 export type Rect = { x: number; y: number; w: number; h: number }
 
 export type LayerRole =
-  | 'body' // torso, clothes, arms, neck
+  | 'body' // torso, clothes, neck (and the arms when they are not their own layers)
+  | 'legs' // full-body models: everything below the waist; stands on the floor
+  | 'arm' // one arm (side L/R) or both arms in front of the body; swings from the shoulder
   | 'hairBack' // all hair except bangs; sits in front of body, behind face
   | 'hairAcc' // ribbons / clips fastened to the back hair; drawn over it and swings with it
   | 'face' // face skin, ears, brows, nose, head accessories
@@ -71,6 +73,9 @@ export interface MbLayer {
    * rotation of that layer at the attach point and never bends.
    */
   pin?: { to: string; at: Vec2 }
+  /** An arm hanging from the shoulder: swings there like a pendulum when the body moves. `swing: false` = arms held
+   *  together in front of the body (hands clasped), which only follow the body. */
+  arm?: { shoulder: Vec2; hand: Vec2; swing?: boolean }
   /** Optional hair physics (older models: chains deforming one big hair layer). */
   physics?: {
     chains: PhysicsChain[]
@@ -95,6 +100,10 @@ export interface RigConfig {
   idle: { motion: number; blinkMin: number; blinkMax: number }
   /** Hop when speaking (PNGTuber style). 0 disables. */
   voiceHop: number
+  /** Full-body models: the legs stay on the floor; the body above the hip sways and breathes about it. */
+  plant?: boolean
+  /** Arm swing amount (0 = arms move rigidly with the body). */
+  arms?: number
 }
 
 export interface MbModel {

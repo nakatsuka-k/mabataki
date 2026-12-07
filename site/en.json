@@ -406,5 +406,9 @@
  "（元の絵から切り分けます）": "(crop from original)",
  "（左右）": "(L/R)",
  "（左右）` : k.label === '口' ? '口（閉じ・半開き・開き）' : k.label list.appendChild(li) return": "(L/R)` : k.label === 'Mouth' ? 'Mouth (Closed/Half/Open)' : k.label list.appendChild(li) return",
- "Mac（Intel）": "Mac (Intel)"
+ "Mac（Intel）": "Mac (Intel)",
+ "下半身": "Lower body",
+ "上半身": "Upper body",
+ "腕（左右）": "Arms (L/R)",
+ "腕": "Arm"
 }

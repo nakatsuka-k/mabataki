@@ -75,6 +75,19 @@ export function partPrompt(part: string, key: KeyColour): string {
         'collar complete. Everything ' +
         `kept stays exactly the same position, shape, colour and lines. ${rules}`
       )
+    case 'bodyNoArms':
+      // the torso behind the arms, so the arms can be their own layers and swing (the hidden side of the body is drawn,
+      // not smeared): the arms are then the difference to the regular body
+      return (
+        'The image is a character with no hair. Keep ONLY the neck and the body below it, WITHOUT the arms: remove both arms ' +
+        'and both hands completely, sleeves included, from the shoulder seam down, and paint background where they were ' +
+        'outside the body. Where the arms or hands covered the torso, the clothes, the skirt or the legs, draw what is ' +
+        'underneath: continue the clothes, folds, buttons, pockets, hems and the skirt with the same detail and shading. Each ' +
+        'shoulder ends in a natural rounded shoulder line at the sleeve seam. Remove the whole head (face, chin, ears, bald head) ' +
+        'and paint background there; extend the neck upward a little above the chin, exactly as wide as the visible neck, with ' +
+        'a rounded top. Everything kept (neck, collar, torso, clothes, legs, shoes) stays exactly the same position, size, ' +
+        `shape, colour and lines. ${rules}`
+      )
   }
   throw new Error('unknown part ' + part)
 }

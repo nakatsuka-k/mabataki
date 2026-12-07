@@ -9,6 +9,8 @@ import { Hint, Icon, Slider, Toggle } from '../ui'
 
 const ROLE_LABEL: Record<LayerRole, string> = {
   body: '体',
+  legs: '下半身',
+  arm: '腕',
   hairBack: '後ろ髪',
   hairAcc: '頭の飾り',
   face: '顔',
@@ -174,7 +176,7 @@ const GROUPS: { id: string; label: string; icon: string; roles: LayerRole[] }[] 
   { id: 'hair', label: '髪', icon: 'hair', roles: ['hairFront', 'hairAcc', 'hairBack'] },
   { id: 'face', label: '顔', icon: 'face', roles: ['face', 'eye', 'eyeClosed', 'eyeMask', 'iris', 'mouth', 'mouthHalf', 'mouthOpen'] },
   { id: 'expr', label: '表情', icon: 'smile', roles: ['expression'] },
-  { id: 'body', label: '体', icon: 'shirt', roles: ['body', 'extra'] }
+  { id: 'body', label: '体', icon: 'shirt', roles: ['arm', 'body', 'legs', 'extra'] }
 ]
 
 export function LayersPanel() {
@@ -537,6 +539,15 @@ export function MotionInspector() {
         <Slider name="頭への追従" value={r.body.follow} min={0} max={1} onChange={(v) => rig((x) => (x.body.follow = v))} />
         <Slider name="呼吸の大きさ" value={r.breath.amount} min={0} max={2} onChange={(v) => rig((x) => (x.breath.amount = v))} />
         <Slider name="呼吸の速さ" value={r.breath.speed} min={0.3} max={2} onChange={(v) => rig((x) => (x.breath.speed = v))} />
+        {model.layers.some((l) => l.arm) && (
+          <Slider name="腕のゆれ" value={r.arms ?? 1} min={0} max={2} onChange={(v) => rig((x) => (x.arms = v))} />
+        )}
+        <div className="row between" style={{ marginTop: 4 }}>
+          <span className="label">
+            足を床につける <Hint text="全身の絵向け。腰より下は動かさず、上半身だけが腰を軸に揺れます。軸の高さは「基準点」の「腰」で調整できます" />
+          </span>
+          <Toggle on={!!r.plant} onChange={(v) => rig((x) => (x.plant = v))} />
+        </div>
       </div>
       <div className="section">
         <h3>
@@ -620,6 +631,7 @@ export function LiveInspector() {
   const [gate, setGate] = useState(live.voice.gate)
   const [micMouth, setMicMouth] = useState(live.micMouth)
   const [idleMode, setIdleMode] = useState(live.idleMode)
+  const [frame, setFrame] = useState(live.frame)
   const [vowels, setVowels] = useState(live.voice.vowelShapes)
   const [sens, setSens] = useState(1)
   const videoBox = useRef<HTMLDivElement>(null)
@@ -688,7 +700,33 @@ export function LiveInspector() {
               <Icon name="copy" size={14} />
             </button>
           </div>
-
+          <div className="row between">
+            <span className="label">
+              映す範囲 <Hint text="配信に映す範囲。全身の絵でも、上半身だけを大きく映せます（腰より下は画面の外に）" />
+            </span>
+          </div>
+          <div className="seg full">
+            {(
+              [
+                ['full', '全身', 'user'],
+                ['bust', '上半身', 'shirt'],
+                ['face', '顔', 'face']
+              ] as const
+            ).map(([k, label, icon]) => (
+              <button
+                key={k}
+                className={frame === k ? 'on' : ''}
+                onClick={() => {
+                  live.frame = k
+                  setFrame(k)
+                  if (player.current) player.current.framing = k
+                  saveSetting({ frame: k })
+                }}
+              >
+                <Icon name={icon} size={13} /> {label}
+              </button>
+            ))}
+          </div>
           <button
             className="btn"
             onClick={() => (status?.overlay ? window.mb.live.closeOverlay() : modelId && window.mb.live.openOverlay(modelId))}

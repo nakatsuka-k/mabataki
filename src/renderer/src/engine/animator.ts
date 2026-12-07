@@ -23,6 +23,8 @@ export interface Pose {
   hair: Record<string, Vec2[][]>
   /** Per hair-lock layer: [root swing angle, tip swing angle] in radians (> 0 = tip swings to the viewer's left). */
   clumps?: Record<string, [number, number]>
+  /** Arm turn about the shoulder, [viewer's left arm, right arm], radians (> 0 = hand to the viewer's left). */
+  arms?: [number, number]
 }
 
 interface Spring2 {
@@ -93,6 +95,39 @@ export class Animator {
     this.model = model
     this.input = input
     this.resetPhysics()
+  }
+
+  // arms: pendulums hanging from the shoulders, in world angle (the body's own lean is taken out for the layer)
+  private armS = { ph: [0, 0], v: [0, 0], sx: [] as number[], liftV: 0 }
+
+  private stepArms(dt: number, pose: Pose) {
+    const rig = this.model.rig
+    const amt = rig.arms ?? 1
+    const arms = this.model.layers.filter((l) => l.arm && l.arm.swing !== false)
+    if (!arms.length || amt <= 0 || dt <= 0) return
+    const a = this.armS
+    const L = Math.max(40, ...arms.map((l) => Math.hypot(l.arm!.hand.x - l.arm!.shoulder.x, l.arm!.hand.y - l.arm!.shoulder.y)))
+    const sy = Math.min(...arms.map((l) => l.arm!.shoulder.y))
+    // where the shoulders are: the body's sideways motion plus its lean about the hip
+    const sx = pose.bodyX + Math.sin(pose.bodyRoll) * (rig.hip.y - sy)
+    a.sx.push(sx)
+    if (a.sx.length > 3) a.sx.shift()
+    const ax = a.sx.length === 3 ? (a.sx[2] - 2 * a.sx[1] + a.sx[0]) / (dt * dt) : 0
+    // outward when falling and on landing, a little inward on the way up; a trace of breathing
+    const dv = (pose.lift > 0 ? 1 : 0) * clamp(-(this.liftV - a.liftV) / Math.max(dt, 1e-3) / 4000, -1, 1)
+    a.liftV = this.liftV
+    const out = clamp((-this.liftV / 900) * 0.06 + pose.squash * 0.5 + dv * 0.02, -0.06, 0.14) + 0.006 * pose.breath
+    const res: [number, number] = [0, 0]
+    for (let s = 0; s < 2; s++) {
+      const k = (2 * Math.PI * (1.15 + s * 0.08)) ** 2
+      const c = 2 * 0.22 * Math.sqrt(k)
+      a.v[s] += (-k * a.ph[s] - c * a.v[s] + clamp(ax / L, -60, 60)) * dt
+      a.ph[s] = clamp(a.ph[s] + a.v[s] * dt, -0.3, 0.3)
+      // the layer follows the body's lean already: the hanging arm keeps its world angle
+      const rel = a.ph[s] - pose.bodyRoll * 0.85
+      res[s] = (rel + (s === 0 ? out : -out)) * amt
+    }
+    pose.arms = res
   }
 
   setModel(model: MbModel) {
@@ -405,6 +440,7 @@ export class Animator {
     }
     this.stepHair(dt, pose)
     this.stepLocks(dt, pose)
+    this.stepArms(dt, pose)
     return pose
   }
 

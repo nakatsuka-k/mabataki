@@ -143,7 +143,7 @@ function explode(model: MbModel) {
   if (count) count.textContent = String(n)
   // the list names kinds of parts (31 chips would be noise): in draw order, with how many of each
   const LABEL: Record<string, string> = {
-    hairBack: '後ろ髪', body: '体', face: '顔', eyeClosed: '閉じた目', eye: '目', eyeMask: '白目', iris: '瞳',
+    hairBack: '後ろ髪', legs: '下半身', body: model.layers.some((l) => l.role === 'legs') ? '上半身' : '体', arm: '腕', face: '顔', eyeClosed: '閉じた目', eye: '目', eyeMask: '白目', iris: '瞳',
     mouth: '口', mouthHalf: '口', mouthOpen: '口', expression: '表情', hairFront: '前髪・横髪', hairAcc: '頭の飾り'
   }
   const kinds: { label: string; first: number; n: number }[] = []

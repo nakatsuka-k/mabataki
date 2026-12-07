@@ -79,7 +79,7 @@ export default function Create() {
 
   const hasAnalysisKey = !!keys?.anthropic.set || !!keys?.gemini.set
   const hasImageKey = !!keys?.gemini.set || !!keys?.openai.set
-  const imageCalls = useImageAI ? 4 + (parts ? 7 : 0) + (mouthHalf ? 1 : 0) + exprs.length : 0
+  const imageCalls = useImageAI ? 4 + (parts ? 8 : 0) + (mouthHalf ? 1 : 0) + exprs.length : 0
 
   const start = async () => {
     if (!createFile || started.current) return
