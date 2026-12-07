@@ -30,6 +30,24 @@ const ROLE_LABEL: Record<LayerRole, string> = {
  * The parts the image model drew for this model (kept in its folder), how well each fits the illustration, and a way
  * to have single parts drawn again and the model rebuilt from them.
  */
+/** Small preview of a drawn part with its green/magenta backdrop taken out. */
+async function keyedThumb(blob: Blob, key: 'green' | 'magenta') {
+  const bmp = await createImageBitmap(blob)
+  const s = 240 / Math.max(bmp.width, bmp.height)
+  const c = new OffscreenCanvas(Math.round(bmp.width * s), Math.round(bmp.height * s))
+  const ctx = c.getContext('2d', { willReadFrequently: true })!
+  ctx.drawImage(bmp, 0, 0, c.width, c.height)
+  bmp.close()
+  const im = ctx.getImageData(0, 0, c.width, c.height)
+  const d = im.data
+  for (let i = 0; i < d.length; i += 4) {
+    const dom = key === 'green' ? d[i + 1] - Math.max(d[i], d[i + 2]) : Math.min(d[i], d[i + 2]) - d[i + 1]
+    if (dom > 40) d[i + 3] = Math.max(0, 255 - (dom - 40) * 6)
+  }
+  ctx.putImageData(im, 0, 0)
+  return URL.createObjectURL(await c.convertToBlob({ type: 'image/png' }))
+}
+
 function GeneratedParts() {
   const { model, modelId, keys, set, notify, dirty } = useApp()
   const [thumbs, setThumbs] = useState<Record<string, string> | null>(null)
@@ -45,10 +63,18 @@ function GeneratedParts() {
     loadGen(modelId).then((g) => {
       if (!alive) return
       if (!g) return setNone(true)
-      const t: Record<string, string> = {}
-      for (const k of ['nohair', ...REDRAWABLE.map((r) => r.kind)]) if (g.blobs[k]) t[k] = URL.createObjectURL(g.blobs[k])
-      setThumbs(t)
-      setQ(g.q ?? {})
+      const kinds = ['nohair', ...REDRAWABLE.map((r) => r.kind)]
+      Promise.all(
+        kinds.map(async (k) => {
+          // the front hair shows the candidate the build used
+          const b = k === 'hairFront' && g.pick === 'keep' && g.blobs.hairFrontAlt ? g.blobs.hairFrontAlt : g.blobs[k]
+          return [k, b ? await keyedThumb(b, g.key) : null] as const
+        })
+      ).then((list) => {
+        if (!alive) return
+        setThumbs(Object.fromEntries(list.filter(([, u]) => u)) as Record<string, string>)
+        setQ(g.q ?? {})
+      })
     })
     return () => {
       alive = false

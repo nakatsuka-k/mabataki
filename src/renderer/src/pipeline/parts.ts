@@ -52,6 +52,8 @@ export interface PartsInput extends Omit<BuildInput, 'original'> {
   partmapOrig?: Img
   /** Things worn in the hair or on the head (ribbons, clips, hats, animal ears), drawn alone. */
   accessories?: Img
+  /** A second front hair, asked as an edit of the illustration (keep the front hair, paint the rest): the better fit wins. */
+  hairFrontAlt?: Img
 }
 
 type Progress = (stage: string, p: number) => void
@@ -229,8 +231,32 @@ function warpSimilarity(img: Img, { s, tx, ty }: Fit): Img {
  * Key the part out and register it to the illustration: scale/offset against where it belongs (when known),
  * then a fine edge-based shift (image models move the drawing a few px).
  */
-function registerPart(original: Img, part: Img, key: KeyColour, ref: Img, where?: { allow: Mask; cover: Mask }, notes?: string[], name = ''): Img {
+/** Drops faint ghost outlines (thin lines with no solid core) image models leave of what they were told to paint over. */
+function dropGhosts(img: Img) {
+  const { w, h } = img
+  const n = w * h
+  const core = erode(alphaMask(img, 200), w, h, 2)
+  const m0 = alphaMask(img, 24)
+  const c0 = components(m0, w, h)
+  const coreN = new Float64Array(c0.comps.length + 2)
+  for (let i = 0; i < n; i++) if (core[i] && c0.labels[i]) coreN[c0.labels[i]]++
+  const keep = new Set(c0.comps.filter((c) => coreN[c.label] >= Math.max(30, c.area * 0.2)).map((c) => c.label))
+  // faint (half-keyed) washes over the painted area go too
+  for (let i = 0; i < n; i++) if (m0[i] && (!keep.has(c0.labels[i]) || img.data[i * 4 + 3] < 90)) img.data[i * 4 + 3] = 0
+}
+
+function registerPart(
+  original: Img,
+  part: Img,
+  key: KeyColour,
+  ref: Img,
+  where?: { allow: Mask; cover: Mask },
+  notes?: string[],
+  name = '',
+  ghosts = false
+): Img {
   let keyed = keyOut(resizeImg(part, original.w, original.h), key)
+  if (ghosts) dropGhosts(keyed)
   if (where) {
     const fit = fitSimilarity(alphaMask(keyed), where.allow, where.cover, original.w, original.h, notes)
     if (fit.s !== 1) {
@@ -635,15 +661,83 @@ export async function buildFromParts(input: PartsInput, progress: Progress = () 
   const B = input.body ? registerPart(O, input.body, input.key, refN, { allow: dilate(Nm, w, h, 3), cover: belowChin }, notes, 'body') : null
   const hairWhere = (behind: boolean) => (hairO ? { allow: behind ? or(dilate(hairO, w, h, 3), Nm) : dilate(hairO, w, h, 3), cover: hairO } : undefined)
   let back = input.hairBack ? registerPart(O, input.hairBack, input.key, refO, hairWhere(true), notes, 'back') : null
-  let front = input.hairFront ? registerPart(O, input.hairFront, input.key, refO, hairWhere(false), notes, 'front') : null
+  let front: Img | null = null
   progress('parts', 0.88)
-  if (hairO) {
-    const clean = keyShare(O, hairO, input.key) < 0.05
-    for (const [P, name] of [[front, 'front'], [back, 'back']] as const) {
-      if (!P) continue
-      if (clean) despillAll(P, input.key, O)
-      const cv = colourCurves(P, O, hairO)
-      if (cv) (applyCurves(P, cv), notes.push(`tone:${name}`))
+  const clean = hairO ? keyShare(O, hairO, input.key) < 0.05 : false
+  const toneHair = (P: Img, name: string, into: string[]) => {
+    if (!hairO) return
+    if (clean) despillAll(P, input.key, O)
+    const cv = colourCurves(P, O, hairO)
+    if (cv) (applyCurves(P, cv), into.push(`tone:${name}`))
+  }
+  if (back) toneHair(back, 'back', notes)
+  {
+    // front hair candidates (drawn alone / kept from the illustration): the one that lies where the illustration's
+    // hair is, covers the crown and matches its colours wins
+    const cands: { img: Img; notes: string[]; tag: string; score: number }[] = []
+    for (const [src, tag] of [
+      [input.hairFront, 'draw'],
+      [input.hairFrontAlt, 'keep']
+    ] as const) {
+      if (!src) continue
+      const nt: string[] = []
+      const img = registerPart(O, src, input.key, refO, hairWhere(false), nt, 'front', true)
+      toneHair(img, 'front', nt)
+      // the raw drawing's precision counts half: whatever lies outside the illustration's hair is cut off anyway;
+      // what decides is how the clipped part looks (crown covered, colours like the illustration)
+      let score = 0.5 + 0.5 * Number(nt.find((x) => x.startsWith('q:front:'))?.split(':')[2] ?? 1)
+      if (hairO) {
+        const fm = alphaMask(img, 128)
+        let tot = 0
+        let cov = 0
+        const top = Math.round(eyeLine - lowerH * 0.6)
+        for (let y = 0; y < Math.max(0, top); y++)
+          for (let x = 0; x < w; x++) {
+            const i = y * w + x
+            if (Nm[i] && hairO[i]) (tot++, fm[i] && cov++)
+          }
+        if (tot > 200) score = Math.min(score, cov / tot - 0.1)
+        nt.push(`crown:${tot > 200 ? (cov / tot).toFixed(2) : '-'}`)
+        // the front hair is the topmost hair: where it is solid it should look like the illustration there
+        const zone = erode(hairO, w, h, 2)
+        const accZ = accO ? dilate(accO, w, h, 3) : null
+        // compared blurred (redrawn lines never sit exactly on the original ones), as the share of clearly different
+        // spots rather than the mean: a recoloured lock is a small part of all the hair
+        const solid = new Float32Array(n)
+        for (let i = 0; i < n; i++) if (img.data[i * 4 + 3] >= 200 && zone[i] && !(accZ && accZ[i])) solid[i] = 1
+        const bl = (f: Float32Array) => gaussField(f, w, h, 4)
+        const Wb = bl(solid)
+        const ch = (src: Img, c: number) => {
+          const f = new Float32Array(n)
+          for (let i = 0; i < n; i++) if (solid[i]) f[i] = src.data[i * 4 + c]
+          return bl(f)
+        }
+        const P = [0, 1, 2].map((c) => ch(img, c))
+        const Q = [0, 1, 2].map((c) => ch(O, c))
+        let bad = 0
+        let dn = 0
+        for (let i = 0; i < n; i += 2) {
+          if (!solid[i] || Wb[i] < 0.5) continue
+          const k = 1 / Wb[i]
+          const dr = (P[0][i] - Q[0][i]) * k
+          const dg = (P[1][i] - Q[1][i]) * k
+          const db = (P[2][i] - Q[2][i]) * k
+          // a change of hue weighs more than one of brightness (black hair turned dark red is still "dark")
+          const d = Math.abs(dr) + Math.abs(dg) + Math.abs(db) + 0.75 * (Math.abs(dr - dg) + Math.abs(dg - db) + Math.abs(db - dr))
+          if (d > 70) bad++
+          dn++
+        }
+        if (dn > 200) score = Math.min(score, 1 - (bad / dn) * 2.5)
+        nt.push(`colour:${dn > 200 ? (1 - (bad / dn) * 2.5).toFixed(2) : '-'}`)
+      }
+      cands.push({ img, notes: nt, tag, score })
+    }
+    if (cands.length) {
+      const best = cands.reduce((a, c) => (c.score > a.score ? c : a))
+      front = best.img
+      notes.push(...best.notes.filter((x) => !x.startsWith('q:front:')), `q:front:${Math.max(0, best.score).toFixed(2)}`)
+      if (cands.length > 1)
+        notes.push(`pick:front:${best.tag}:${cands.map((c) => `${c.tag}=${c.score.toFixed(2)}(${c.notes.filter((x) => /^(q:front|crown|colour)/.test(x)).join(',')})`).join('/')}`)
     }
   }
   if (B && fgO) {
@@ -943,26 +1037,6 @@ export async function buildFromParts(input: PartsInput, progress: Progress = () 
         })
         if (l) out.push(l)
       }
-    }
-  }
-  // the front hair must close over the crown: a gap there shows a bald patch or back hair through the parting
-  if (front && hairO) {
-    const fm = alphaMask(front, 128)
-    let tot = 0
-    let cov = 0
-    const top = Math.round(eyeLine - lowerH * 0.6)
-    for (let y = 0; y < Math.max(0, top); y++)
-      for (let x = 0; x < w; x++) {
-        const i = y * w + x
-        if (Nm[i] && hairO[i]) (tot++, fm[i] && cov++)
-      }
-    if (tot > 200) {
-      // reported on the same 0..1 scale: 90% crown cover counts like 80% precision
-      const qc = Math.max(0, cov / tot - 0.1)
-      const k = notes.findIndex((x) => x.startsWith('q:front:'))
-      const q = Math.min(k >= 0 ? Number(notes[k].split(':')[2]) : 1, qc)
-      if (k >= 0) notes.splice(k, 1)
-      notes.push(`q:front:${q.toFixed(2)}`)
     }
   }
   // bald head skin is only needed where the face shows or under the front hair (when the bangs swing); where the

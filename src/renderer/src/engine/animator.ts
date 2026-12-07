@@ -308,10 +308,26 @@ export class Animator {
 
     const breath = Math.sin(t * Math.PI * 2 * 0.24 * rig.breath.speed)
 
+    // turning, nodding and tilting all the way at once pulls a 2D head apart (neck and collar split): the combined
+    // amount is limited softly, so each one alone still reaches its full range
+    {
+      const y0 = clamp(yaw, -1.2, 1.2)
+      const p0 = clamp(pitch, -1.2, 1.2)
+      const r0 = clamp(rollN, -1.3, 1.3) / 1.3
+      const m = Math.hypot(y0, p0, r0 * 0.8)
+      const lim = 1.25
+      const k = m > 0.9 ? (0.9 + (lim - 0.9) * Math.tanh((m - 0.9) / (lim - 0.9))) / m : 1
+      const one = Math.max(Math.abs(y0), Math.abs(p0), Math.abs(r0))
+      const kk = Math.max(k, Math.min(1, one / Math.max(m, 1e-6)))
+      yaw = y0 * kk
+      pitch = p0 * kk
+      rollN = r0 * 1.3 * kk
+    }
+
     const pose: Pose = {
-      yaw: clamp(yaw, -1.2, 1.2) * rig.head.yaw,
-      pitch: clamp(pitch, -1.2, 1.2) * rig.head.pitch,
-      roll: (clamp(rollN, -1.3, 1.3) * rig.head.roll * Math.PI) / 180,
+      yaw: yaw * rig.head.yaw,
+      pitch: pitch * rig.head.pitch,
+      roll: (rollN * rig.head.roll * Math.PI) / 180,
       eyeL: clamp(eyeL, 0, 1),
       eyeR: clamp(eyeR, 0, 1),
       mouth: clamp(s.mouth, 0, 1),

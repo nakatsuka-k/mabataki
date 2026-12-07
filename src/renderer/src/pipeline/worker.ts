@@ -13,7 +13,7 @@ export type WorkerRequest =
       eyesEmpty?: Blob
       expressions: { name: string; blob: Blob }[]
       analysis?: Analysis
-      parts?: { key: 'green' | 'magenta'; nohair: Blob; hairFront?: Blob; hairBack?: Blob; body?: Blob; partmapOrig?: Blob; accessories?: Blob }
+      parts?: { key: 'green' | 'magenta'; nohair: Blob; hairFront?: Blob; hairBack?: Blob; body?: Blob; partmapOrig?: Blob; accessories?: Blob; hairFrontAlt?: Blob }
     }
   | {
       type: 'expression'
@@ -63,7 +63,7 @@ self.onmessage = async (e: MessageEvent<WorkerRequest>) => {
       let r
       if (req.parts) {
         const P = req.parts
-        const input = { ...base, key: P.key, nohair: (await dec(P.nohair))!, hairFront: await dec(P.hairFront), hairBack: await dec(P.hairBack), body: await dec(P.body), partmapOrig: await dec(P.partmapOrig), accessories: await dec(P.accessories) }
+        const input = { ...base, key: P.key, nohair: (await dec(P.nohair))!, hairFront: await dec(P.hairFront), hairBack: await dec(P.hairBack), body: await dec(P.body), partmapOrig: await dec(P.partmapOrig), accessories: await dec(P.accessories), hairFrontAlt: await dec(P.hairFrontAlt) }
         r = await buildFromParts(input, progress)
         source = await encodePng(partsSource(input))
       } else r = await buildModel(base, progress)

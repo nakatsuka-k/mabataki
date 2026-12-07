@@ -34,6 +34,9 @@ so every face piece shares one source. `src/renderer/src/pipeline/parts.ts` then
 
 1. **Keys** each part (alpha from key dominance, edge colours from foreground estimation, despill; key-coloured
    details inside the outline stay opaque).
+   The front hair is asked for twice — drawn alone, and as an edit of the illustration (keep the front hair, paint the
+   rest) — and the candidate that lies in the illustration's hair, covers the crown and keeps its colours (compared
+   blurred, hue weighted) is used; faint ghost outlines of painted-over parts are dropped.
 2. **Registers** it: a scale + offset fit against where the illustration's own part map has hair / a body
    (a part drawn "alone" often comes back zoomed in), then an edge-based shift.
 3. **Clips** invented hair to the illustration's hair (dilated) and the neck extension to a neck-wide column.
@@ -59,7 +62,8 @@ so every face piece shares one source. `src/renderer/src/pipeline/parts.ts` then
 The drawn parts are saved in the model folder (`gen/`, with `meta.json` holding the part quality). In the app,
 パーツ → AIが描いたパーツ shows them with how much of each lies where the illustration has it; picked parts are drawn
 again and the model is rebuilt from them, keeping the rig tuning and expressions added later. A redrawn part that fits
-worse than the one it replaces is dropped. During creation, parts under 80 % are redrawn automatically (two rounds).
+worse than the one it replaces is dropped. Turning, nodding and tilting at once are limited softly in sum (each
+still reaches its full range alone), so the neck and collar do not split. During creation, parts under 80 % are redrawn automatically (two rounds).
 
 ### Cut from the illustration (fallback, or with the option off)
 

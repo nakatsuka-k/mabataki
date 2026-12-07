@@ -239,6 +239,8 @@ export async function runPipeline(file: Blob, opts: RunOptions, cb: RunCallbacks
       { id: 'hairParts', kind: 'part:body', expr: prep.key, src: editSrc },
       // head wear on its own: asked as an edit of the illustration (keep it, paint the rest)
       { id: 'hairParts', kind: 'part:accessories', expr: prep.key, src: aiB64 },
+      // a second front hair, kept from the illustration (the better fitting one is used)
+      { id: 'hairParts', kind: 'part:hairFrontAlt', expr: prep.key, src: aiB64 },
       // where the illustration really has hair (drawn hair is kept inside it)
       { id: 'hairParts', kind: 'partmapOrig', src: aiB64 }
     )
@@ -271,7 +273,7 @@ export async function runPipeline(file: Blob, opts: RunOptions, cb: RunCallbacks
       const c = counters[job.id]!
       if (c.done === 0) cb.step(job.id, 'running', c.total > 1 ? `0/${c.total}` : job.id === 'expressions' ? job.expr : undefined)
       try {
-        const r = await withRetry(() => mb.ai.edit(job.src, 'image/png', job.kind === 'partmapOrig' ? 'partmap' : job.kind, job.expr, prep.aspect, job.extra))
+        const r = await withRetry(() => mb.ai.edit(job.src, 'image/png', job.kind === 'partmapOrig' ? 'partmap' : job.kind === 'part:hairFrontAlt' ? 'part:hairFrontKeep' : job.kind, job.expr, prep.aspect, job.extra))
         const blob = b64ToBlob(r.data, r.mime)
         if (job.id === 'expressions') exprBlobs.push({ name: job.expr!, blob })
         else if (job.kind.startsWith('part:')) parts[job.kind.slice(5)] = blob
@@ -311,10 +313,11 @@ export async function runPipeline(file: Blob, opts: RunOptions, cb: RunCallbacks
       if (!bad.length) break
       cb.step('hairParts', 'running', `${bad.map((k) => label[k]).join('・')}を描き直し`)
       const redo: Record<string, Blob> = {}
+      const kinds = bad.flatMap((k) => (k === 'front' ? ['hairFront', 'hairFrontAlt'] : [NAMES[k]]))
       await Promise.all(
-        bad.map(async (k) => {
+        kinds.map(async (kind) => {
           try {
-            redo[NAMES[k]] = await drawPart(gen(parts), NAMES[k])
+            redo[kind] = await drawPart(gen(parts), kind)
           } catch {}
         })
       )
@@ -324,10 +327,11 @@ export async function runPipeline(file: Blob, opts: RunOptions, cb: RunCallbacks
         const q2 = quality(res2.notes)
         let reverted = false
         for (const k of bad) {
-          const kind = NAMES[k]
-          if (!redo[kind]) continue
-          if ((q2[k] ?? 0) >= q1[k]) parts[kind] = redo[kind]
-          else reverted = true
+          const ks = k === 'front' ? ['hairFront', 'hairFrontAlt'] : [NAMES[k]]
+          if (!ks.some((kind) => redo[kind])) continue
+          if ((q2[k] ?? 0) >= q1[k]) {
+            for (const kind of ks) if (redo[kind]) parts[kind] = redo[kind]
+          } else reverted = true
         }
         res = reverted ? await build(parts) : res2
       }
@@ -341,7 +345,7 @@ export async function runPipeline(file: Blob, opts: RunOptions, cb: RunCallbacks
   const files: Record<string, Blob> = { 'source.png': res.source ?? prep.original, 'labels.png': res.labels, 'thumb.png': res.thumbnail, ...built.files }
   if (res.source) files['original.png'] = prep.original
   // the drawn parts stay with the model, so single parts can be redrawn later (パーツ → AIが描いたパーツ)
-  if (usingParts) Object.assign(files, genFiles({ ...gen(parts), q: partQuality(res.notes) }))
+  if (usingParts) Object.assign(files, genFiles({ ...gen(parts), q: partQuality(res.notes), pick: frontPick(res.notes) }))
   const { layers, images } = built
   const now = Date.now()
   const model: MbModel = {
@@ -396,6 +400,8 @@ export interface Gen {
   expressions: { name: string; blob: Blob }[]
   /** part quality from the last build (share of the part lying where the illustration has it) */
   q?: Record<string, number>
+  /** which front hair candidate the last build used ('draw' | 'keep') */
+  pick?: string
 }
 
 /** Parts the user can have redrawn one by one (each is drawn from the illustration and the hairless image only). */
@@ -431,12 +437,14 @@ export function buildGen(g: Gen, onProgress?: (p: number) => void) {
       expressions: g.expressions,
       analysis: g.analysis,
       parts: B.nohair
-        ? { key: g.key, nohair: B.nohair, hairFront: B.hairFront, hairBack: B.hairBack, body: B.body, partmapOrig: B.partmapOrig, accessories: B.accessories }
+        ? { key: g.key, nohair: B.nohair, hairFront: B.hairFront, hairBack: B.hairBack, body: B.body, partmapOrig: B.partmapOrig, accessories: B.accessories, hairFrontAlt: B.hairFrontAlt }
         : undefined
     },
     (_s, p) => onProgress?.(p)
   )
 }
+
+export const frontPick = (notes: string[]) => notes.find((x) => x.startsWith('pick:front:'))?.split(':')[2]
 
 export const partQuality = (notes: string[]) =>
   Object.fromEntries(notes.filter((x) => x.startsWith('q:')).map((x) => [x.split(':')[1], Number(x.split(':')[2])]))
@@ -449,7 +457,7 @@ export async function drawPart(g: Gen, kind: string) {
     window.mb.ai.edit(
       kind === 'body' ? nohair : ai,
       'image/png',
-      `part:${kind}`,
+      `part:${kind === 'hairFrontAlt' ? 'hairFrontKeep' : kind}`,
       g.key,
       g.aspect,
       kind === 'hairFront' || kind === 'hairBack' ? [nohair] : undefined
@@ -474,7 +482,7 @@ export function genFiles(g: Gen) {
     files[`gen/${f}`] = e.blob
     return { name: e.name, file: f }
   })
-  const meta = { version: 1, key: g.key, aspect: g.aspect, analysis: g.analysis, files: names, expressions: ex, q: g.q ?? {} }
+  const meta = { version: 1, key: g.key, aspect: g.aspect, analysis: g.analysis, files: names, expressions: ex, q: g.q ?? {}, pick: g.pick }
   files['gen/meta.json'] = new Blob([JSON.stringify(meta)], { type: 'application/json' })
   return files
 }
@@ -488,6 +496,7 @@ export async function loadGen(modelId: string): Promise<Gen | null> {
     files: Record<string, string>
     expressions: { name: string; file: string }[]
     q?: Record<string, number>
+    pick?: string
   }
   try {
     const r = await fetch(base + 'meta.json', { cache: 'no-store' })
@@ -500,7 +509,7 @@ export async function loadGen(modelId: string): Promise<Gen | null> {
   const blobs: Record<string, Blob> = {}
   await Promise.all(Object.entries(meta.files).map(async ([k, f]) => (blobs[k] = await get(f))))
   const expressions = await Promise.all(meta.expressions.map(async (e) => ({ name: e.name, blob: await get(e.file) })))
-  return { key: meta.key, aspect: meta.aspect, analysis: meta.analysis, blobs, expressions, q: meta.q }
+  return { key: meta.key, aspect: meta.aspect, analysis: meta.analysis, blobs, expressions, q: meta.q, pick: meta.pick }
 }
 
 /** Built layers -> model layers + image files (keys prefixed so a rebuild never collides with cached images). */
@@ -537,28 +546,32 @@ export async function redrawParts(
   if (!g) throw new Error('このモデルには、描いたパーツが保存されていません（v0.11 より前に作ったモデルです）。新しく作り直してください。')
   const labels = Object.fromEntries(REDRAWABLE.map((r) => [r.kind, r.label]))
   const old: Record<string, Blob> = { ...g.blobs }
+  // the front hair is drawn both ways again (drawn alone, kept from the illustration); the better one is used
+  const draws = kinds.flatMap((k) => (k === 'hairFront' ? ['hairFront', 'hairFrontAlt'] : [k]))
   let done = 0
-  step(`描いています（0/${kinds.length}）`)
+  step(`描いています（0/${draws.length}）`)
   await Promise.all(
-    kinds.map(async (k) => {
+    draws.map(async (k) => {
       g.blobs[k] = await drawPart(g, k)
-      step(`描いています（${++done}/${kinds.length}）: ${labels[k] ?? k}`)
+      step(`描いています（${++done}/${draws.length}）: ${labels[k] ?? labels.hairFront}`)
     })
   )
   step('組み直しています')
   const oldQ = { ...(g.q ?? {}) }
   let res = await buildGen(g)
   g.q = partQuality(res.notes)
+  g.pick = frontPick(res.notes)
   // a new drawing that fits worse than the one it replaces is dropped (image models now and then draw something else)
   const worse = kinds.filter((k) => {
     const qk = REDRAWABLE.find((r) => r.kind === k)?.q
     return qk != null && oldQ[qk] != null && (g.q![qk] ?? 0) < oldQ[qk] - 0.02
   })
   if (worse.length) {
-    for (const k of worse) g.blobs[k] = old[k]
+    for (const k of worse) for (const kk of k === 'hairFront' ? ['hairFront', 'hairFrontAlt'] : [k]) g.blobs[kk] = old[kk]
     step('合わなかったパーツを元に戻して組み直しています')
     res = await buildGen(g)
     g.q = partQuality(res.notes)
+  g.pick = frontPick(res.notes)
   }
   const built = layersFrom(res, `r${Date.now().toString(36)}-`)
   // expressions added after creation are not in gen/: keep their layers

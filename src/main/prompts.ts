@@ -46,6 +46,16 @@ export function partPrompt(part: string, key: KeyColour): string {
         'the outline it has in image 1. The finished image shows hair and the background only: no skin, no face, no clothes, no ' +
         `outline of the body. ${rules}`
       )
+    case 'hairFrontKeep':
+      // the front hair is the topmost hair and almost all of it shows in the illustration: asked as an edit (keep it,
+      // paint the rest) it comes back with the artist's own lines and in place, which drawing it "alone" often does not
+      return (
+        'Edit this exact image: keep ONLY the front hair exactly as it is: the bangs over the forehead, the hair on top of the ' +
+        'head, and the locks that hang down beside the face and over the shoulders in front of the body. Paint everything else ' +
+        `${bg}: the face, skin, ears, neck, body, clothes, the background, the long back hair that is behind the head and behind ` +
+        'the body, and anything worn in the hair (ribbons, clips, hats) — where such a thing covered the front hair, continue the ' +
+        'hair underneath it. Do not move, redraw or restyle the kept hair: same lines, colours and position.'
+      )
     case 'accessories':
       // asked as an edit of the illustration (keep these, paint the rest): image models isolate a small part far more
       // reliably that way than when asked to draw it "alone", and it stays exactly in place
