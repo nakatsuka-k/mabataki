@@ -11,7 +11,8 @@ const api = {
   },
   ai: {
     analyze: (b64: string, mime: string) => ipcRenderer.invoke('ai:analyze', b64, mime),
-    edit: (b64: string, mime: string, kind: string, expr?: string, aspect?: string) => ipcRenderer.invoke('ai:edit', b64, mime, kind, expr, aspect),
+    edit: (b64: string, mime: string, kind: string, expr?: string, aspect?: string, extra?: string[]) =>
+      ipcRenderer.invoke('ai:edit', b64, mime, kind, expr, aspect, extra),
     assist: (req: string, rig: string, layers: string) => ipcRenderer.invoke('ai:assist', req, rig, layers)
   },
   models: {

@@ -1,0 +1,58 @@
+// Parts drawn one at a time on a flat key backdrop, instead of cutting them out of the illustration (the method of
+// Keshin2D Unlimited's partsgen, MIT): cut lines through hair always look jagged, a drawn part has the artist's edges
+// and the hidden areas are drawn rather than smeared. The hairless image comes first; the rest builds on it.
+export type KeyColour = 'green' | 'magenta'
+
+export function partPrompt(part: string, key: KeyColour): string {
+  const bg = key === 'green' ? 'solid flat pure green #00FF00' : 'solid flat pure magenta #FF00FF'
+  const rules =
+    'Rules: one finished illustration in the same art style (same line weight and line colour, same cel shading and highlights). ' +
+    'Same canvas and aspect ratio as the first image. Do not move, resize or rotate anything that is kept: every kept shape, line and ' +
+    'colour stays exactly where it is in the first image. Parts you draw in because they were hidden get the same detail and shading as ' +
+    'the visible parts, never a blur or a flat fill. Do not add anything that is not in the original. ' +
+    `Background: ${bg} everywhere, completely flat, no shadow, no floor, no glow, no text.`
+  switch (part) {
+    case 'nohair':
+      return (
+        'The image is a character illustration. Redraw it with ALL hair removed: bangs, the hair on top of the head, side locks, ' +
+        'the long back hair and every strand over the shoulders, chest, arms and back, plus everything attached to the hair ' +
+        '(ribbons, bows, hair clips, hair ornaments). The head becomes a smooth round bald head in skin colour above the hairline, ' +
+        'with a natural skull shape. Draw everything the hair was hiding: the whole forehead, both eyebrows from end to end, temples, ' +
+        'both ears, cheeks, the neck, shoulders, the collar and the clothes underneath. Remove the shadows the hair cast on skin and ' +
+        'clothes. The face (eyes, eyebrows, nose, mouth, blush), face outline, neck, body, arms, hands and clothes keep exactly the same ' +
+        `position, size, shape, colour and lines. Same expression. ${rules}`
+      )
+    case 'hairFront':
+      return (
+        'Image 1 is the finished character. Image 2 is the same character with all hair removed. Draw ONLY the front hair, alone: ' +
+        'the bangs over the forehead, the hair covering the top of the head, and the side locks that hang down beside the face in ' +
+        'front of the ears and cheeks, together with the ribbons, bows and clips that are fastened to this hair. Do NOT draw the face, ' +
+        'head skin, ears, neck, body, clothes, or the back hair (the long hair behind the head and behind the shoulders). The front hair ' +
+        'covers the top of the head from the crown to the forehead and temples with no gaps. Draw every strand complete from root to ' +
+        'tip, including parts that were hidden. Where the face showed between strands, show the background. The visible strands keep ' +
+        'exactly the same shape, tips, length, position and colour as in image 1: draw only strands that are in image 1, never make a ' +
+        `strand longer, and never put hair over the face, eyes or mouth where image 1 shows skin. ${rules}`
+      )
+    case 'hairBack':
+      return (
+        'Image 1 is the finished character. Image 2 is the same character with all hair removed. Draw ONLY the back hair, alone: ' +
+        'the hair behind the head and all the long hair that falls behind the head, neck and shoulders and hangs down. Do NOT draw ' +
+        'the face, head, neck, body, clothes, the bangs, the hair on top of the head, the side locks in front of the face, or ' +
+        'ribbons and clips. Everything the head, neck, body and front hair were hiding is drawn as hair too: behind the head it is ' +
+        'one continuous surface of hair with no hole, following the round shape of the head; behind the neck and shoulders the hair ' +
+        'surface continues. The outer silhouette, strand tips, length and colour stay exactly as in image 1 (a little darker, as it is ' +
+        'behind): the back hair is only as long and as wide as the hair in image 1. Short hair stays short; never extend the hair past ' +
+        `the outline it has in image 1. ${rules}`
+      )
+    case 'body':
+      return (
+        'The image is a character with no hair. Keep ONLY the neck and everything below it: neck, shoulders, body, clothes, arms, ' +
+        'hands. Remove the whole head (face, chin, ears, bald head) and paint background where it was. Extend the neck upward where ' +
+        'the chin was hiding it, a little above the chin: continue both neck outlines straight up, exactly as wide as the visible neck ' +
+        '(a narrow cylinder, not a head shape), with the same skin colour and shading, and close the top with a rounded end. Keep the ' +
+        'collar complete. Everything ' +
+        `kept stays exactly the same position, shape, colour and lines. ${rules}`
+      )
+  }
+  throw new Error('unknown part ' + part)
+}

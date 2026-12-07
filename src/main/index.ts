@@ -3,6 +3,7 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { analyze, assist, editImage, expressionPrompt, IMAGE_PROMPTS, testKey } from './ai'
+import { partPrompt, type KeyColour } from './prompts'
 import { deleteModel, listModels, modelDir, readModel, writeModel } from './models'
 import { OutputServer } from './server'
 import { keyStatus, loadSettings, saveSettings, setKey, type Provider, type Settings } from './store'
@@ -76,6 +77,11 @@ async function runShots(win: BrowserWindow, dir: string) {
       const name = b > a ? step.slice(b + 1) : ''
       if (kind === 'click') await click(arg)
       else if (kind === 'js') await js(`${arg};0`)
+      else if (kind === 'file') {
+        // open an illustration as if dropped on the home screen
+        const b64 = readFileSync(arg).toString('base64')
+        await js(`window.__mabataki.open(${JSON.stringify(arg.split('/').pop())}, ${JSON.stringify(b64)});0`)
+      } else if (kind === 'wait') await wait(Number(arg))
       await wait(1800)
       if (name) await snap(name)
     }
@@ -158,8 +164,15 @@ function registerIpc() {
   ipcMain.handle('keys:test', (_e, p: Provider) => testKey(p))
 
   ipcMain.handle('ai:analyze', (_e, b64: string, mime: string) => analyze(b64, mime))
-  ipcMain.handle('ai:edit', (_e, b64: string, mime: string, kind: string, expr?: string, aspect?: string) =>
-    editImage(b64, mime, kind === 'expression' ? expressionPrompt(expr ?? '') : IMAGE_PROMPTS[kind], aspect)
+  // kind "part:<name>" draws one part on a key backdrop; expr then carries the key colour
+  ipcMain.handle('ai:edit', (_e, b64: string, mime: string, kind: string, expr?: string, aspect?: string, extra?: string[]) =>
+    editImage(
+      b64,
+      mime,
+      kind === 'expression' ? expressionPrompt(expr ?? '') : kind.startsWith('part:') ? partPrompt(kind.slice(5), (expr ?? 'green') as KeyColour) : IMAGE_PROMPTS[kind],
+      aspect,
+      extra
+    )
   )
   ipcMain.handle('ai:assist', (_e, req: string, rig: string, layers: string) => assist(req, rig, layers))
 

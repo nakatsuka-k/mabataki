@@ -74,10 +74,10 @@
             <p class="kicker mono">01 — レイヤー分け</p>
             <h2>1枚の絵を、<br />13枚に。</h2>
             <p>
-              AIに「目を閉じた絵」「口を開けた絵」「パーツの色分け図」を描かせて、元の絵と1ピクセル単位で重ねます。差分から目と口を、色分け図から髪・顔・体を切り出します。
+              髪は切り抜きません。AIに「髪をとった絵」「前髪だけ」「後ろ髪だけ」「首から下」を1枚ずつ描かせて、元の絵に重ね合わせます。目を閉じた絵・口を開けた絵も、髪をとった絵から描かせます。
             </p>
             <p>
-              隠れていた部分は塗り足します。前髪の下のおでこ、髪の下の服、顔の後ろの髪。だから首を振っても、どこにも穴が開きません。
+              隠れていた所も、推測で塗るのではなく描いてあります。前髪の下のおでこ、顔の後ろの髪、あごの下の首。だから首を振っても、どこにも穴が開きません。
             </p>
             <ol class="layer-list mono" data-layer-list></ol>
           </div>
@@ -88,22 +88,22 @@
       <section class="edges">
         <div class="edges-copy">
           <p class="kicker mono">02 — フチ</p>
-          <h2>黒背景でも、<br />白いフチが出ない。</h2>
+          <h2>前髪が、<br />ギザギザにならない。</h2>
           <p>
-            白い紙に描かれた絵を切り抜くと、髪のフチに紙の白が残ります。配信の暗い画面だと、これがいちばん目立つ。Mabataki は線画の色から透明度を計算し直して、フチの色から紙の色を抜きます。
+            一枚絵から前髪を切り取ると、おでこに髪の切れ端がノコギリのように残ります。首を振ると、それが見えてしまう。Mabataki は髪をAIに描き直させるので、髪のフチは描いた線そのままです。描いた髪が元の絵の髪からはみ出したら、その部品だけ描き直させます。
           </p>
           <dl class="stats">
-            <div><dt class="mono">フチのにじみ</dt><dd>49 → <b>7</b></dd></div>
-            <div><dt class="mono">首振り時の隙間</dt><dd>4108 → <b>1013</b> px</dd></div>
-            <div><dt class="mono">1枚あたりの処理</dt><dd>約 <b>2</b> 秒</dd></div>
+            <div><dt class="mono">首振り時の隙間</dt><dd>4108 → <b>0</b> px</dd></div>
+            <div><dt class="mono">フチの白残り</dt><dd><b>0</b> %</dd></div>
+            <div><dt class="mono">AIの呼び出し</dt><dd>約 <b>11</b> 回</dd></div>
           </dl>
           <p class="fine">同じテスト絵・同じ動きでの計測。測り方はリポジトリの <a href="https://github.com/nakatsuka-k/mabataki/tree/main/tools/layer-lab">tools/layer-lab</a> にあります。</p>
         </div>
         <div class="compare" data-compare>
-          <img src="/edge-before.png" alt="よくある切り抜き：髪のフチに白が残る" />
-          <img src="/edge-after.png" alt="Mabataki：フチが背景になじむ" class="after" />
+          <img src="/edge-before.png" alt="切り抜き：首を振ると前髪の切れ端が見える" />
+          <img src="/edge-after.png" alt="Mabataki：描き直した前髪" class="after" />
           <input type="range" min="0" max="100" value="50" aria-label="比較" />
-          <span class="tag l mono">ふつうの切り抜き</span><span class="tag r mono">Mabataki</span>
+          <span class="tag l mono">切り抜き（首振り中）</span><span class="tag r mono">描き直し（首振り中）</span>
         </div>
       </section>
 

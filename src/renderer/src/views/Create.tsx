@@ -8,6 +8,8 @@ import { KeyChips, TopBar } from './Home'
 const STEP_LABEL: Record<StepId, string> = {
   prepare: '絵を整える',
   analyze: '絵を読む（Claude）',
+  nohair: '髪をとった絵（パーツの土台）',
+  hairParts: '前髪・後ろ髪・体を1枚ずつ描く',
   partmap: 'パーツの色分けマップ',
   eyesClosed: '目を閉じた差分',
   mouthOpen: '口を開けた差分',
@@ -33,6 +35,7 @@ export default function Create() {
   const [name, setName] = useState('')
   const [useAnalysis, setUseAnalysis] = useState(!!keys?.anthropic.set || !!keys?.gemini.set)
   const [useImageAI, setUseImageAI] = useState(!!keys?.gemini.set || !!keys?.openai.set)
+  const [parts, setParts] = useState(true)
   const [mouthHalf, setMouthHalf] = useState(true)
   const [exprs, setExprs] = useState<string[]>(['にっこり', 'びっくり'])
   const [running, setRunning] = useState(false)
@@ -51,7 +54,7 @@ export default function Create() {
 
   const hasAnalysisKey = !!keys?.anthropic.set || !!keys?.gemini.set
   const hasImageKey = !!keys?.gemini.set || !!keys?.openai.set
-  const imageCalls = useImageAI ? 3 + (mouthHalf ? 1 : 0) + exprs.length : 0
+  const imageCalls = useImageAI ? 3 + (parts ? 5 : 0) + (mouthHalf ? 1 : 0) + exprs.length : 0
 
   const start = async () => {
     if (!createFile || started.current) return
@@ -65,6 +68,7 @@ export default function Create() {
           name: name.trim(),
           useAnalysis: useAnalysis && hasAnalysisKey,
           useImageAI: useImageAI && hasImageKey,
+          parts,
           mouthHalf,
           expressions: exprs.map((e) => EXPR_PROMPT[e] ?? e)
         },
@@ -99,8 +103,8 @@ export default function Create() {
     }
   }
 
-  const order: StepId[] = ['prepare', 'analyze', 'partmap', 'eyesClosed', 'mouthOpen', 'mouthHalf', 'expressions', 'build', 'save']
-  const PREVIEW_LABEL: Record<string, string> = { partmap: '色分け', eyesClosed: '目閉じ', mouthOpen: '口開き', mouthHalf: '半開き', expression: '表情' }
+  const order: StepId[] = ['prepare', 'analyze', 'nohair', 'hairParts', 'partmap', 'eyesClosed', 'mouthOpen', 'mouthHalf', 'expressions', 'build', 'save']
+  const PREVIEW_LABEL: Record<string, string> = { nohair: '髪なし', hairFront: '前髪', hairBack: '後ろ髪', body: '体', partmapOrig: '髪の範囲', partmap: '色分け', eyesClosed: '目閉じ', mouthOpen: '口開き', mouthHalf: '半開き', expression: '表情' }
 
   return (
     <div className="create">
@@ -154,6 +158,13 @@ export default function Create() {
                 </div>
                 {useImageAI && hasImageKey && (
                   <>
+                    <div className="opt">
+                      <span className="t">髪と体をパーツとして描き直す（推奨）</span>
+                      <span className="d">
+                        髪なしの顔・前髪・後ろ髪・首から下を、AIに1枚ずつ描かせます。元の絵を切り抜かないので、髪のフチがギザギザにならず、隠れていた所もきれいに描かれます。オフにすると元の絵から切り分けます（元の絵に忠実ですが、境目が粗くなります）。
+                      </span>
+                      <Toggle on={parts} onChange={setParts} />
+                    </div>
                     <div className="opt">
                       <span className="t">口の半開きも作る</span>
                       <span className="d">口パクが3段階になり、しゃべりが自然になります。</span>
@@ -214,7 +225,7 @@ export default function Create() {
                 {failed ? 'もう一度' : 'モデルをつくる'}
               </button>
             )}
-            {running && <span className="muted" style={{ fontSize: 12 }}>30秒〜1分ほどかかります。差分は届いた順に左下へ並びます。</span>}
+            {running && <span className="muted" style={{ fontSize: 12 }}>{parts ? '1〜2分' : '30秒〜1分'}ほどかかります。差分は届いた順に左下へ並びます。</span>}
           </footer>
         </aside>
       </div>

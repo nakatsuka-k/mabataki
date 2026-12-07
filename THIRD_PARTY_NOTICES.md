@@ -5,7 +5,9 @@
 `src/renderer/src/tracking/vowel.ts` (vowel estimation by LPC formants) is ported from `js/lipsync.js` of
 https://github.com/sa2kiryo/Keshin2D-Unlimited. The face-edit prompt rules in `src/main/ai.ts` (no teeth, mouth no
 wider than when closed, describe movements instead of emotions) and the hair damping target follow its
-`partsgen/KNOWHOW.md`.
+`partsgen/KNOWHOW.md`. Drawing the hairless character, front hair, back hair and neck-down body as separate
+images (`src/main/prompts.ts`, `src/renderer/src/pipeline/parts.ts`) follows the method of its `partsgen/`
+(prompts written anew for Gemini; no code copied).
 
 ```
 MIT License

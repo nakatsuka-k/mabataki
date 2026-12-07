@@ -1,4 +1,5 @@
 import { buildExpressionLayer, buildModel, type Analysis } from './build'
+import { buildFromParts, partsSource } from './parts'
 import { decode, encodePng, makeImg, resizeImg, type Img } from './imageops'
 
 export type WorkerRequest =
@@ -11,6 +12,7 @@ export type WorkerRequest =
       mouthHalf?: Blob
       expressions: { name: string; blob: Blob }[]
       analysis?: Analysis
+      parts?: { key: 'green' | 'magenta'; nohair: Blob; hairFront?: Blob; hairBack?: Blob; body?: Blob; partmapOrig?: Blob }
     }
   | { type: 'expression'; original: Blob; labels: Blob; rig: import('../engine/types').RigConfig; variant: Blob; name: string; id: string }
 
@@ -36,18 +38,24 @@ self.onmessage = async (e: MessageEvent<WorkerRequest>) => {
     if (req.type === 'build') {
       const original = await decode(req.original)
       const dec = async (b?: Blob) => (b ? decode(b, original.w, original.h) : undefined)
-      const r = await buildModel(
-        {
-          original,
-          partmap: await dec(req.partmap),
-          eyesClosed: await dec(req.eyesClosed),
-          mouthOpen: await dec(req.mouthOpen),
-          mouthHalf: await dec(req.mouthHalf),
-          expressions: await Promise.all(req.expressions.map(async (x) => ({ name: x.name, img: (await dec(x.blob))! }))),
-          analysis: req.analysis
-        },
-        (stage, p) => post({ type: 'progress', stage, p })
-      )
+      const base = {
+        original,
+        partmap: await dec(req.partmap),
+        eyesClosed: await dec(req.eyesClosed),
+        mouthOpen: await dec(req.mouthOpen),
+        mouthHalf: await dec(req.mouthHalf),
+        expressions: await Promise.all(req.expressions.map(async (x) => ({ name: x.name, img: (await dec(x.blob))! }))),
+        analysis: req.analysis
+      }
+      const progress = (stage: string, p: number) => post({ type: 'progress', stage, p })
+      let source: Blob | undefined
+      let r
+      if (req.parts) {
+        const P = req.parts
+        const input = { ...base, key: P.key, nohair: (await dec(P.nohair))!, hairFront: await dec(P.hairFront), hairBack: await dec(P.hairBack), body: await dec(P.body), partmapOrig: await dec(P.partmapOrig) }
+        r = await buildFromParts(input, progress)
+        source = await encodePng(partsSource(input))
+      } else r = await buildModel(base, progress)
       const layers = await Promise.all(r.layers.map(async (l) => ({ meta: l.meta, png: await encodePng(l.img) })))
       post({
         type: 'done',
@@ -58,7 +66,8 @@ self.onmessage = async (e: MessageEvent<WorkerRequest>) => {
           notes: r.notes,
           layers,
           labels: await labelsToPng(r.labels, r.width, r.height),
-          thumbnail: await thumb(r.character)
+          thumbnail: await thumb(r.character),
+          source
         }
       })
     } else if (req.type === 'expression') {

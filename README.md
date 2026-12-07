@@ -5,7 +5,7 @@
 
 **ダウンロード: https://mabataki-bps.pages.dev** （[Releases](https://github.com/nakatsuka-k/mabataki/releases/latest) からも入手できます）
 
-- 一枚絵 → 自動レイヤー分け（体・後ろ髪・顔・目・目閉じ・口・口開き・前髪・表情）
+- 一枚絵 → 自動レイヤー分け（体・後ろ髪・顔・目・目閉じ・口・口開き・前髪・表情）。髪なしの顔・前髪・後ろ髪・体はAIが1枚ずつ描き直すので、髪のフチがギザギザになりません
 - 首振り・まばたき・口パク・髪の揺れ・ジャンプ（ぴょんぴょん）・うなずき・首かしげ
 - Webカメラで顔トラッキング（MediaPipe、映像は端末の外に出ません）、マイクで口パク（声の母音「あいうえお」で口の形も変わります）
 - OBS のブラウザソースにそのまま出せるローカル配信（背景透過）、デスクトップ透過ウィンドウ
@@ -17,11 +17,30 @@ AIは自分のキーで使います（設定 → AIキー）。キーは OS の�
 | 用途 | 対応 | 既定モデル |
 | --- | --- | --- |
 | 絵の解析（顔・目・口の位置、名前の提案） | Claude / Gemini | `claude-haiku-5-5` / `gemini-3.5-flash` |
-| 差分画像（目閉じ・口開き・パーツ色分け・表情） | Gemini / OpenAI | `gemini-3.1-flash-image` / `gpt-image-2` |
+| パーツと差分（髪なし・前髪・後ろ髪・体・目閉じ・口開き・色分け・表情） | Gemini / OpenAI | `gemini-3.1-flash-image` / `gpt-image-2` |
 
 キーが無くても「サンプルを開く」で動きを試せます。
 
 ## How the layer builder works
+
+### Drawn parts (default)
+
+Cutting hair out of a finished illustration always leaves a saw-tooth where the bangs meet the forehead, and
+whatever the hair hid has to be guessed. So, as in Keshin2D Unlimited's `partsgen`, the image model draws the
+parts one at a time on a flat green (or magenta) backdrop: the character with all hair removed, the front hair
+alone, the back hair alone (one continuous surface behind the head) and the body from the neck down (neck
+extended behind the chin). Part map, closed eyes, open mouth and expressions are drawn from the hairless image,
+so every face piece shares one source. `src/renderer/src/pipeline/parts.ts` then:
+
+1. **Keys** each part (alpha from key dominance, edge colours from foreground estimation, despill; key-coloured
+   details inside the outline stay opaque).
+2. **Registers** it: a scale + offset fit against where the illustration's own part map has hair / a body
+   (a part drawn "alone" often comes back zoomed in), then an edge-based shift.
+3. **Clips** invented hair to the illustration's hair (dilated) and the neck extension to a neck-wide column.
+4. Builds face, eyes, mouth and expressions from the hairless image with the regular builder below, and stacks
+   back hair → body → face → front hair. Parts that still lie mostly outside where they belong are redrawn once.
+
+### Cut from the illustration (fallback, or with the option off)
 
 The image model is asked for pixel-aligned variants of the illustration (eyes closed, mouth open, a flat
 colour-coded part map). Everything after that is plain TypeScript in a worker (`src/renderer/src/pipeline`):
@@ -52,7 +71,7 @@ npm run site:dev     # landing page (site/), deployed to Cloudflare Pages
 Releases: push a `v*` tag; GitHub Actions builds the macOS dmg/zip (arm64 + x64) and the Windows installer and
 attaches them to the release. Builds are not code-signed yet, so macOS asks for right-click → Open on first launch.
 
-Prior art we learned from: [Keshin2D Unlimited](https://github.com/sa2kiryo/Keshin2D-Unlimited) (vowel lip sync, face and motion quality rules),
+Prior art we learned from: [Keshin2D Unlimited](https://github.com/sa2kiryo/Keshin2D-Unlimited) (drawing parts instead of cutting them, vowel lip sync, face and motion quality rules),
 [pymatting](https://github.com/pymatting/pymatting) (foreground estimation),
 [See-through](https://github.com/shitagaki-lab/see-through) (anime layer decomposition),
 [Inochi Creator](https://github.com/Inochi2D/inochi-creator) (auto meshing),

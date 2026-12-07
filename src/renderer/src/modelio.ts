@@ -51,7 +51,7 @@ export async function exportMbtk(model: MbModel, modelId: string) {
   const files: Record<string, Uint8Array> = {}
   const used = new Set(model.layers.map((l) => l.image))
   for (const k of used) files[relOf(k)] = await fetchBytes(model.images[k])
-  for (const extra of ['source.png', 'labels.png', 'thumb.png']) {
+  for (const extra of ['source.png', 'original.png', 'labels.png', 'thumb.png']) {
     try {
       files[extra] = await fetchBytes(`mbfile://models/${modelId}/${extra}`)
     } catch {}

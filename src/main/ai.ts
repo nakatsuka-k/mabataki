@@ -1,4 +1,5 @@
 import { getKey, loadSettings, type Provider } from './store'
+export { partPrompt, type KeyColour } from './prompts'
 
 const KEEP = 'Change NOTHING else: identical pose, framing, crop, hair, clothes, colours, lineart, background and image size.'
 
@@ -123,7 +124,13 @@ export async function analyze(imageB64: string, mime: string) {
 }
 
 /** Image edit. Returns base64 PNG/JPEG data and its mime type. */
-export async function editImage(imageB64: string, mime: string, prompt: string, aspectRatio?: string): Promise<{ data: string; mime: string }> {
+export async function editImage(
+  imageB64: string,
+  mime: string,
+  prompt: string,
+  aspectRatio?: string,
+  extra: string[] = []
+): Promise<{ data: string; mime: string }> {
   const s = loadSettings()
   const provider = s.imageProvider === 'openai' && getKey('openai') ? 'openai' : getKey('gemini') ? 'gemini' : getKey('openai') ? 'openai' : null
   if (!provider) throw new Error('画像生成用のAIキー（Gemini または OpenAI）が設定されていません。')
@@ -132,7 +139,15 @@ export async function editImage(imageB64: string, mime: string, prompt: string, 
     const j = await postJson(
       `https://generativelanguage.googleapis.com/v1beta/models/${s.models.geminiImage}:generateContent`,
       {
-        contents: [{ parts: [{ inlineData: { mimeType: mime, data: imageB64 } }, { text: prompt }] }],
+        contents: [
+          {
+            parts: [
+              { inlineData: { mimeType: mime, data: imageB64 } },
+              ...extra.map((data) => ({ inlineData: { mimeType: 'image/png', data } })),
+              { text: prompt }
+            ]
+          }
+        ],
         generationConfig: { responseModalities: ['IMAGE'], ...(aspectRatio ? { imageConfig: { aspectRatio } } : {}) }
       },
       { 'x-goog-api-key': key }
@@ -149,6 +164,7 @@ export async function editImage(imageB64: string, mime: string, prompt: string, 
   form.append('model', s.models.openaiImage)
   form.append('prompt', prompt)
   form.append('image[]', new Blob([Buffer.from(imageB64, 'base64')], { type: mime }), 'input.png')
+  extra.forEach((data, i) => form.append('image[]', new Blob([Buffer.from(data, 'base64')], { type: 'image/png' }), `input${i + 2}.png`))
   const res = await fetch('https://api.openai.com/v1/images/edits', { method: 'POST', headers: { authorization: `Bearer ${key}` }, body: form })
   const j = await res.json()
   if (!res.ok) throw new Error(`${res.status}: ${j.error?.message ?? 'OpenAI error'}`)

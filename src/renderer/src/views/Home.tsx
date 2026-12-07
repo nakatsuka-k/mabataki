@@ -44,6 +44,12 @@ export async function startFromBytes(name: string, bytes: Uint8Array) {
   s.set({ createFile: { blob: new Blob([bytes as BlobPart], { type }), name }, view: 'create' })
 }
 
+// scripted visual checks (MABATAKI_SHOT "file:" step) open an illustration through here
+;(window as unknown as { __mabataki: object }).__mabataki = {
+  ...(window as unknown as { __mabataki: object }).__mabataki,
+  open: (name: string, b64: string) => startFromBytes(name, Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)))
+}
+
 function RowMenu({ id, onClose }: { id: string; onClose: () => void }) {
   const ref = useDismiss(true, onClose)
   const { notify } = useApp()

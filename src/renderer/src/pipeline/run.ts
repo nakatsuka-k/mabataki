@@ -3,13 +3,15 @@ import type { MbLayer, MbModel, RigConfig } from '../engine/types'
 import type { Analysis } from './build'
 import type { WorkerRequest } from './worker'
 
-export type StepId = 'prepare' | 'analyze' | 'partmap' | 'eyesClosed' | 'mouthOpen' | 'mouthHalf' | 'expressions' | 'build' | 'save'
+export type StepId = 'prepare' | 'analyze' | 'nohair' | 'hairParts' | 'partmap' | 'eyesClosed' | 'mouthOpen' | 'mouthHalf' | 'expressions' | 'build' | 'save'
 export type StepState = 'idle' | 'running' | 'done' | 'skipped' | 'error'
 
 export interface RunOptions {
   name?: string
   useAnalysis: boolean
   useImageAI: boolean
+  /** Draw hairless face, front hair, back hair and body as separate parts instead of cutting them out. */
+  parts: boolean
   mouthHalf: boolean
   expressions: string[]
 }
@@ -129,10 +131,21 @@ export async function prepare(file: Blob) {
     }
     if (oy > 0) fctx.fillRect(0, 0, W, oy)
   }
+  // backdrop colour for drawn parts: green, unless the character itself wears a lot of green
+  let greenish = 0
+  let magentaish = 0
+  {
+    const d = fctx.getImageData(0, 0, W, H).data
+    for (let i = 0; i < d.length; i += 4 * 5) {
+      if (d[i + 1] - Math.max(d[i], d[i + 2]) > 50) greenish++
+      if (Math.min(d[i], d[i + 2]) - d[i + 1] > 50) magentaish++
+    }
+  }
+  const key: 'green' | 'magenta' = greenish > (W * H) / 5 / 150 && magentaish < greenish ? 'magenta' : 'green'
   const aiBlob = await flat.convertToBlob({ type: 'image/png' })
   const original = hasAlpha ? await work.convertToBlob({ type: 'image/png' }) : aiBlob
   bmp.close()
-  return { original, aiBlob, width: W, height: H, aspect }
+  return { original, aiBlob, width: W, height: H, aspect, key }
 }
 
 function runWorker<T>(req: WorkerRequest, onProgress?: (stage: string, p: number) => void): Promise<T> {
@@ -194,43 +207,80 @@ export async function runPipeline(file: Blob, opts: RunOptions, cb: RunCallbacks
   } else cb.step('analyze', 'skipped')
 
   const variants: Record<string, Blob> = {}
+  const parts: Record<string, Blob> = {}
   const exprBlobs: { name: string; blob: Blob }[] = []
-  const imageJobs: { id: StepId; kind: string; expr?: string }[] = []
+  // drawn parts: the hairless character first, everything else is drawn from it
+  let editSrc = aiB64
+  if (opts.useImageAI && opts.parts) {
+    cb.step('nohair', 'running')
+    try {
+      const r = await withRetry(() => mb.ai.edit(aiB64, 'image/png', 'part:nohair', prep.key, prep.aspect))
+      parts.nohair = b64ToBlob(r.data, r.mime)
+      editSrc = await blobToB64(parts.nohair)
+      cb.preview?.('nohair', URL.createObjectURL(parts.nohair))
+      cb.step('nohair', 'done')
+    } catch (e) {
+      cb.step('nohair', 'error', `${(e as Error).message}（元の絵から切り分けます）`)
+      cb.step('hairParts', 'skipped')
+    }
+  } else {
+    cb.step('nohair', 'skipped')
+    cb.step('hairParts', 'skipped')
+  }
+  const usingParts = !!parts.nohair
+
+  const imageJobs: { id: StepId; kind: string; expr?: string; src: string; extra?: string[] }[] = []
+  if (usingParts) {
+    imageJobs.push(
+      { id: 'hairParts', kind: 'part:hairFront', expr: prep.key, src: aiB64, extra: [editSrc] },
+      { id: 'hairParts', kind: 'part:hairBack', expr: prep.key, src: aiB64, extra: [editSrc] },
+      { id: 'hairParts', kind: 'part:body', expr: prep.key, src: editSrc },
+      // where the illustration really has hair (drawn hair is kept inside it)
+      { id: 'hairParts', kind: 'partmapOrig', src: aiB64 }
+    )
+  }
   if (opts.useImageAI) {
-    imageJobs.push({ id: 'partmap', kind: 'partmap' }, { id: 'eyesClosed', kind: 'eyesClosed' }, { id: 'mouthOpen', kind: 'mouthOpen' })
-    if (opts.mouthHalf) imageJobs.push({ id: 'mouthHalf', kind: 'mouthHalf' })
-    for (const e of opts.expressions) imageJobs.push({ id: 'expressions', kind: 'expression', expr: e })
+    imageJobs.push(
+      { id: 'partmap', kind: 'partmap', src: editSrc },
+      { id: 'eyesClosed', kind: 'eyesClosed', src: editSrc },
+      { id: 'mouthOpen', kind: 'mouthOpen', src: editSrc }
+    )
+    if (opts.mouthHalf) imageJobs.push({ id: 'mouthHalf', kind: 'mouthHalf', src: editSrc })
+    for (const e of opts.expressions) imageJobs.push({ id: 'expressions', kind: 'expression', expr: e, src: editSrc })
   } else {
     for (const s of ['partmap', 'eyesClosed', 'mouthOpen', 'mouthHalf', 'expressions'] as StepId[]) cb.step(s, 'skipped')
   }
   if (!opts.mouthHalf && opts.useImageAI) cb.step('mouthHalf', 'skipped')
   if (!opts.expressions.length && opts.useImageAI) cb.step('expressions', 'skipped')
 
-  // run up to 3 image edits at once
-  let exprDone = 0
+  // run up to 4 image edits at once
+  const counters: Partial<Record<StepId, { done: number; total: number }>> = {}
+  for (const j of imageJobs) {
+    const c = (counters[j.id] ??= { done: 0, total: 0 })
+    c.total++
+  }
   const queue = [...imageJobs]
   const worker = async () => {
     while (queue.length) {
       const job = queue.shift()!
-      if (job.id !== 'expressions' || exprDone === 0) cb.step(job.id, 'running', job.expr)
+      const c = counters[job.id]!
+      if (c.done === 0) cb.step(job.id, 'running', c.total > 1 ? `0/${c.total}` : job.id === 'expressions' ? job.expr : undefined)
       try {
-        const r = await withRetry(() => mb.ai.edit(aiB64, 'image/png', job.kind, job.expr, prep.aspect))
+        const r = await withRetry(() => mb.ai.edit(job.src, 'image/png', job.kind === 'partmapOrig' ? 'partmap' : job.kind, job.expr, prep.aspect, job.extra))
         const blob = b64ToBlob(r.data, r.mime)
-        if (job.id === 'expressions') {
-          exprBlobs.push({ name: job.expr!, blob })
-          exprDone++
-          cb.step('expressions', exprDone === opts.expressions.length ? 'done' : 'running', `${exprDone}/${opts.expressions.length}`)
-        } else {
-          variants[job.kind] = blob
-          cb.step(job.id, 'done')
-        }
-        cb.preview?.(job.kind, URL.createObjectURL(blob))
+        if (job.id === 'expressions') exprBlobs.push({ name: job.expr!, blob })
+        else if (job.kind.startsWith('part:')) parts[job.kind.slice(5)] = blob
+        else if (job.kind === 'partmapOrig') parts.partmapOrig = blob
+        else variants[job.kind] = blob
+        c.done++
+        cb.step(job.id, c.done === c.total ? 'done' : 'running', c.total > 1 ? `${c.done}/${c.total}` : undefined)
+        cb.preview?.(job.kind.startsWith('part:') ? job.kind.slice(5) : job.kind, URL.createObjectURL(blob))
       } catch (e) {
         cb.step(job.id, 'error', (e as Error).message)
       }
     }
   }
-  tasks.push(...[0, 1, 2].map(worker))
+  tasks.push(...[0, 1, 2, 3].map(worker))
   await Promise.all(tasks)
 
   cb.step('build', 'running')
@@ -242,23 +292,71 @@ export async function runPipeline(file: Blob, opts: RunOptions, cb: RunCallbacks
     layers: { meta: Omit<MbLayer, 'image'>; png: Blob }[]
     labels: Blob
     thumbnail: Blob
+    source?: Blob
   }
-  const res = await runWorker<Out>(
-    {
-      type: 'build',
-      original: prep.original,
-      partmap: variants.partmap,
-      eyesClosed: variants.eyesClosed,
-      mouthOpen: variants.mouthOpen,
-      mouthHalf: variants.mouthHalf,
-      expressions: exprBlobs,
-      analysis
-    },
-    (_s, p) => cb.progress?.(p)
-  )
+  const build = (P: Record<string, Blob>) =>
+    runWorker<Out>(
+      {
+        type: 'build',
+        original: prep.original,
+        partmap: variants.partmap,
+        eyesClosed: variants.eyesClosed,
+        mouthOpen: variants.mouthOpen,
+        mouthHalf: variants.mouthHalf,
+        expressions: exprBlobs,
+        analysis,
+        parts: usingParts
+          ? { key: prep.key, nohair: P.nohair, hairFront: P.hairFront, hairBack: P.hairBack, body: P.body, partmapOrig: P.partmapOrig }
+          : undefined
+      },
+      (_s, p) => cb.progress?.(p)
+    )
+  let res = await build(parts)
+  // a drawn part that lies mostly outside where the illustration has it (invented hair, a gap over the crown)
+  // is drawn once more; each part keeps whichever drawing fits better
+  if (usingParts) {
+    const quality = (notes: string[]) =>
+      Object.fromEntries(notes.filter((x) => x.startsWith('q:')).map((x) => [x.split(':')[1], Number(x.split(':')[2])]))
+    const NAMES: Record<string, string> = { front: 'hairFront', back: 'hairBack', body: 'body' }
+    const q1 = quality(res.notes)
+    const bad = Object.keys(q1).filter((k) => NAMES[k] && q1[k] < 0.8)
+    if (bad.length) {
+      const label: Record<string, string> = { front: '前髪', back: '後ろ髪', body: '体' }
+      cb.step('hairParts', 'running', `${bad.map((k) => label[k]).join('・')}を描き直し`)
+      const redo: Record<string, Blob> = {}
+      const nohairB64 = await blobToB64(parts.nohair)
+      await Promise.all(
+        bad.map(async (k) => {
+          const kind = NAMES[k]
+          try {
+            const r = await withRetry(() =>
+              mb.ai.edit(kind === 'body' ? nohairB64 : aiB64, 'image/png', `part:${kind}`, prep.key, prep.aspect, kind === 'body' ? undefined : [nohairB64])
+            )
+            redo[kind] = b64ToBlob(r.data, r.mime)
+          } catch {}
+        })
+      )
+      if (Object.keys(redo).length) {
+        cb.step('build', 'running', '描き直した部品で組み直し')
+        const res2 = await build({ ...parts, ...redo })
+        const q2 = quality(res2.notes)
+        let reverted = false
+        for (const k of bad) {
+          const kind = NAMES[k]
+          if (!redo[kind]) continue
+          if ((q2[k] ?? 0) >= q1[k]) parts[kind] = redo[kind]
+          else reverted = true
+        }
+        res = reverted ? await build(parts) : res2
+      }
+      cb.step('hairParts', 'done', `${bad.map((k) => label[k]).join('・')}を描き直しました`)
+    }
+  }
   cb.step('build', 'done', `${res.layers.length} レイヤー`)
 
-  const files: Record<string, Blob> = { 'source.png': prep.original, 'labels.png': res.labels, 'thumb.png': res.thumbnail }
+  // source.png is what later expressions are drawn from: with drawn parts that is the hairless character
+  const files: Record<string, Blob> = { 'source.png': res.source ?? prep.original, 'labels.png': res.labels, 'thumb.png': res.thumbnail }
+  if (res.source) files['original.png'] = prep.original
   const images: Record<string, string> = {}
   const layers: MbLayer[] = res.layers.map((l, i) => {
     const key = `l${i}-${l.meta.role}`

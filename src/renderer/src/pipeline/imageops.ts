@@ -925,3 +925,114 @@ export function findShiftEdges(a: Img, b: Img, range = 12): { dx: number; dy: nu
   if (Math.abs(best.dx) === r || Math.abs(best.dy) === r || best.e < zero * 1.03) return { dx: 0, dy: 0 }
   return { dx: -best.dx * s, dy: -best.dy * s }
 }
+
+export type KeyColour = 'green' | 'magenta'
+
+/**
+ * Removes the flat chroma backdrop an image model painted behind a single part (green or magenta screen).
+ * Alpha comes from how much the key hue dominates (exact for neutral colours mixed with the key), the edge colour is
+ * unmixed from the key and despilled. Key-coloured pixels deep inside the part (green eyes, a green tie) stay opaque:
+ * only pixels within a few px of a real backdrop patch may turn transparent.
+ */
+export function keyOut(img: Img, key: KeyColour): Img {
+  const { w, h } = img
+  const n = w * h
+  const d = img.data
+  const dom = (j: number) =>
+    key === 'green' ? d[j + 1] - Math.max(d[j], d[j + 2]) : Math.min(d[j], d[j + 2]) - d[j + 1]
+  // key colour = median of the border pixels that look like the key
+  const rs: number[] = []
+  const gs: number[] = []
+  const bs: number[] = []
+  const border = (x: number, y: number) => {
+    const j = (y * w + x) * 4
+    if (dom(j) > 60) rs.push(d[j]), gs.push(d[j + 1]), bs.push(d[j + 2])
+  }
+  for (let x = 0; x < w; x += 2) border(x, 0), border(x, 1), border(x, h - 1), border(x, h - 2)
+  for (let y = 0; y < h; y += 2) border(0, y), border(1, y), border(w - 1, y), border(w - 2, y)
+  const med = (a: number[], dflt: number) => (a.length ? a.sort((p, q) => p - q)[a.length >> 1] : dflt)
+  const K = key === 'green' ? [med(rs, 0), med(gs, 255), med(bs, 0)] : [med(rs, 255), med(gs, 0), med(bs, 255)]
+  const kd = Math.max(60, key === 'green' ? K[1] - Math.max(K[0], K[2]) : Math.min(K[0], K[2]) - K[1])
+  const a = new Float32Array(n)
+  // image models soften and chroma-subsample edges, so the 1-2px outline against the key comes back key-tinted
+  // and part-transparent by the linear model: stretch the alpha so an outline core reads as opaque
+  for (let i = 0; i < n; i++) a[i] = Math.min(1, Math.max(0, (1 - (dom(i * 4) - kd * 0.08) / (kd * 0.82) - 0.08) / 0.8))
+  // backdrop = solid key patches plus every key-tinted pixel connected to them (edges, thin gaps between strands).
+  // Key-ish colour that no such path reaches (green eyes, a green tie inside the outline) stays opaque.
+  const solid = new Uint8Array(n)
+  for (let i = 0; i < n; i++) if (a[i] < 0.05) solid[i] = 1
+  const cc = components(solid, w, h)
+  const big = new Set(cc.comps.filter((c) => c.area >= 4).map((c) => c.label))
+  const reach = new Uint8Array(n)
+  const stack: number[] = []
+  for (let i = 0; i < n; i++) if (big.has(cc.labels[i])) (reach[i] = 1), stack.push(i)
+  while (stack.length) {
+    const i = stack.pop()!
+    const x = i % w
+    for (const j of [x > 0 ? i - 1 : -1, x < w - 1 ? i + 1 : -1, i - w, i + w]) {
+      if (j < 0 || j >= n || reach[j] || a[j] >= 0.97) continue
+      reach[j] = 1
+      stack.push(j)
+    }
+  }
+  for (let i = 0; i < n; i++) if (!reach[i]) a[i] = 1
+  const dist = distanceFrom(reach, w, h)
+  // specks of colour floating in the backdrop
+  {
+    const op = new Uint8Array(n)
+    for (let i = 0; i < n; i++) if (a[i] > 0.5) op[i] = 1
+    const oc = components(op, w, h)
+    const tiny = new Set(oc.comps.filter((c) => c.area < 16).map((c) => c.label))
+    for (let i = 0; i < n; i++) if (tiny.has(oc.labels[i])) a[i] = 0
+  }
+  // edge colour: smooth foreground extrapolated from inside (Germer), so a soft edge pixel takes the colour of the
+  // outline it belongs to instead of a grey left by unmixing a blurred pixel
+  const F = estimateForegroundBand(img, a)
+  const out = makeImg(w, h)
+  const o = out.data
+  for (let i = 0; i < n; i++) {
+    const j = i * 4
+    const al = a[i]
+    if (al <= 0) {
+      o[j] = K[0]
+      o[j + 1] = K[1]
+      o[j + 2] = K[2]
+      o[j + 3] = 0
+      continue
+    }
+    let r = d[j]
+    let g = d[j + 1]
+    let b = d[j + 2]
+    if (al < 0.999) {
+      r = F[i * 3] * 255
+      g = F[i * 3 + 1] * 255
+      b = F[i * 3 + 2] * 255
+    }
+    if (dist[i] <= 6) {
+      // despill: the key hue never dominates near the backdrop (chroma bleed reaches a few px into the part)
+      // (average limiter: capping at max(r, b) leaves a teal cast on bluish hair and grey outlines)
+      if (key === 'green') g = Math.min(g, (r + b) / 2)
+      else {
+        const ex = Math.min(r, b) - g
+        if (ex > 0) (r -= ex), (b -= ex)
+      }
+    }
+    o[j] = r
+    o[j + 1] = g
+    o[j + 2] = b
+    o[j + 3] = Math.round(al * 255)
+  }
+  return out
+}
+
+/** Flattens an RGBA image onto a solid colour (for aligning keyed parts against the original). */
+export function flatten(img: Img, rgb: [number, number, number]): Img {
+  const out = makeImg(img.w, img.h)
+  for (let i = 0; i < img.w * img.h; i++) {
+    const j = i * 4
+    const a = img.data[j + 3] / 255
+    for (let c = 0; c < 3; c++) out.data[j + c] = img.data[j + c] * a + rgb[c] * (1 - a)
+    out.data[j + 3] = 255
+  }
+  return out
+}

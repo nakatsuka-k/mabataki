@@ -1,0 +1,502 @@
+// Builds a model from parts the image model drew one by one (the approach of Keshin2D Unlimited's partsgen):
+// a hairless version of the character, the front hair alone, the back hair alone and the body from the neck down,
+// each on a flat chroma backdrop. Nothing is cut out of the illustration, so hair edges are the drawn edges
+// (no saw-tooth where bangs were separated from the forehead) and everything hidden is drawn, not smeared.
+import type { MbLayer } from '../engine/types'
+import { buildModel, classify, L, majority, type BuildInput, type BuildResult, type BuiltLayer } from './build'
+import {
+  bbox,
+  close,
+  count,
+  cutout,
+  dilate,
+  gaussField,
+  or,
+  smoothAlpha,
+  findShiftEdges,
+  flatten,
+  keyOut,
+  makeImg,
+  resizeImg,
+  shiftImg,
+  type Img,
+  type KeyColour,
+  type Mask
+} from './imageops'
+
+export interface PartsInput extends Omit<BuildInput, 'original'> {
+  /** The prepared illustration (only used to register the parts). */
+  original: Img
+  key: KeyColour
+  /** Character without any hair, on the key backdrop. Face pieces, part map and variants all come from this. */
+  nohair: Img
+  hairFront?: Img
+  hairBack?: Img
+  /** Neck (extended up behind the chin) and everything below, on the key backdrop. */
+  body?: Img
+  /** Part map of the illustration itself: drawn hair is kept inside the hair it shows (image models invent strands). */
+  partmapOrig?: Img
+}
+
+type Progress = (stage: string, p: number) => void
+
+const WHITE: [number, number, number] = [255, 255, 255]
+
+interface Fit {
+  s: number
+  tx: number
+  ty: number
+  /** share of the part lying where it may be, after the fit (1 = all of it) */
+  prec?: number
+}
+
+/**
+ * Finds the scale + offset that lays a drawn part's mask P onto where it belongs. An image model asked for a part
+ * "alone" may reframe it (hair alone comes back zoomed in to fill the canvas). Scored at 1/4 size with an
+ * F1 score: P should lie inside `allow` and cover `cover`.
+ * Nelder-Mead from a few starting scales; returns identity unless a fit is clearly better.
+ */
+function fitSimilarity(P: Mask, allow: Mask, cover: Mask, w: number, h: number, dbg?: string[]): Fit {
+  const f = 4
+  const sw = Math.floor(w / f)
+  const sh = Math.floor(h / f)
+  const down = (m: Mask) => {
+    const o = new Float32Array(sw * sh)
+    for (let y = 0; y < sh * f; y++) for (let x = 0; x < sw * f; x++) if (m[y * w + x]) o[((y / f) | 0) * sw + ((x / f) | 0)] += 1 / (f * f)
+    return o
+  }
+  const A = gaussField(down(allow), sw, sh, 1.5)
+  const C = gaussField(down(cover), sw, sh, 1)
+  let coverN = 0
+  for (let i = 0; i < C.length; i++) coverN += C[i]
+  const pd = down(P)
+  const pts: number[] = []
+  let pN = 0
+  for (let i = 0; i < pd.length; i++) if (pd[i] > 0.5) pN++
+  const step = Math.max(1, Math.floor(pN / 6000))
+  let k = 0
+  for (let i = 0; i < pd.length; i++) if (pd[i] > 0.5 && k++ % step === 0) pts.push(i % sw, (i / sw) | 0)
+  if (!pts.length || coverN < 10) return { s: 1, tx: 0, ty: 0, prec: 1 }
+  const sample = (F: Float32Array, x: number, y: number) => {
+    const xi = Math.round(x)
+    const yi = Math.round(y)
+    return xi < 0 || yi < 0 || xi >= sw || yi >= sh ? 0 : F[yi * sw + xi]
+  }
+  const score = ([sc, tx, ty]: number[], precOnly = false) => {
+    if (sc < 0.4 || sc > 1.6) return -1
+    let pa = 0
+    let pc = 0
+    const m = pts.length / 2
+    for (let i = 0; i < pts.length; i += 2) {
+      const x = pts[i] * sc + tx
+      const y = pts[i + 1] * sc + ty
+      pa += Math.min(1, sample(A, x, y) * 1.5)
+      pc += Math.min(1, sample(C, x, y) * 1.5)
+    }
+    const prec = pa / m
+    if (precOnly) return prec
+    const rec = Math.min(1, ((pc / m) * pN * sc * sc) / coverN)
+    // F1: a part with invented length must not be shrunk until it fits (that loses the crown)
+    return prec + rec > 0 ? (2 * prec * rec) / (prec + rec) : 0
+  }
+  // starting points: same frame, and the part's bbox top/centre pinned to the cover's at a few scales
+  const bb = (F: Float32Array | Mask, W: number, H: number) => {
+    let x0 = W
+    let y0 = H
+    let x1 = -1
+    let y1 = -1
+    for (let y = 0; y < H; y++)
+      for (let x = 0; x < W; x++)
+        if (F[y * W + x] > 0.5) {
+          if (x < x0) x0 = x
+          if (x > x1) x1 = x
+          if (y < y0) y0 = y
+          if (y > y1) y1 = y
+        }
+    return { x0, y0, x1, y1 }
+  }
+  const pb = bb(pd, sw, sh)
+  const cb = bb(C, sw, sh)
+  const starts: number[][] = [[1, 0, 0]]
+  for (const sc of [0.5, 0.6, 0.7, 0.8, 0.9, 1.1, 1.25]) {
+    const pcx = (pb.x0 + pb.x1) / 2
+    const ccx = (cb.x0 + cb.x1) / 2
+    starts.push([sc, ccx - pcx * sc, cb.y0 - pb.y0 * sc])
+  }
+  const nm = (x0: number[]) => {
+    const d = [0.04, 3, 3]
+    let simplex = [x0, ...d.map((v, i) => x0.map((u, j) => (j === i ? u + v : u)))]
+    let vals = simplex.map((v) => score(v))
+    for (let it = 0; it < 120; it++) {
+      const order = vals.map((v, i) => [v, i]).sort((a, b) => b[0] - a[0])
+      simplex = order.map((o) => simplex[o[1]])
+      vals = order.map((o) => o[0])
+      const c = [0, 1, 2].map((j) => (simplex[0][j] + simplex[1][j] + simplex[2][j]) / 3)
+      const worst = simplex[3]
+      const refl = c.map((v, j) => v + (v - worst[j]))
+      const fr = score(refl)
+      if (fr > vals[0]) {
+        const exp = c.map((v, j) => v + 2 * (v - worst[j]))
+        const fe = score(exp)
+        ;[simplex[3], vals[3]] = fe > fr ? [exp, fe] : [refl, fr]
+      } else if (fr > vals[2]) [simplex[3], vals[3]] = [refl, fr]
+      else {
+        const con = c.map((v, j) => v + 0.5 * (worst[j] - v))
+        const fc = score(con)
+        if (fc > vals[3]) [simplex[3], vals[3]] = [con, fc]
+        else for (let i = 1; i < 4; i++) (simplex[i] = simplex[i].map((v, j) => simplex[0][j] + 0.5 * (v - simplex[0][j]))), (vals[i] = score(simplex[i]))
+      }
+    }
+    const b = vals.indexOf(Math.max(...vals))
+    return { x: simplex[b], v: vals[b] }
+  }
+  const base = score([1, 0, 0])
+  // most of the part already lies where it belongs: it is drawn in place (extra invented strands are clipped
+  // later); refitting such a part would shrink it to squeeze the invented length in
+  const basePrec = score([1, 0, 0], true)
+  if (basePrec > 0.72) return { s: 1, tx: 0, ty: 0, prec: basePrec }
+  let best = { x: [1, 0, 0], v: base }
+  for (const st of starts) {
+    const r = nm(st)
+    if (r.v > best.v) best = r
+  }
+  // small moves are left to the edge-based shift; only a real reframing is applied here
+  if (best.v < base + 0.05 || Math.abs(best.x[0] - 1) < 0.03) return { s: 1, tx: 0, ty: 0, prec: basePrec }
+  return { s: best.x[0], tx: best.x[1] * f, ty: best.x[2] * f, prec: score(best.x, true) }
+}
+
+/** Resamples img so that its pixel (x, y) lands at (s*x + tx, s*y + ty); bilinear on premultiplied colour. */
+function warpSimilarity(img: Img, { s, tx, ty }: Fit): Img {
+  const { w, h } = img
+  const out = makeImg(w, h)
+  const d = img.data
+  const o = out.data
+  for (let y = 0; y < h; y++)
+    for (let x = 0; x < w; x++) {
+      const sx = (x - tx) / s
+      const sy = (y - ty) / s
+      const x0 = Math.floor(sx)
+      const y0 = Math.floor(sy)
+      const fx = sx - x0
+      const fy = sy - y0
+      let r = 0
+      let g = 0
+      let b = 0
+      let a = 0
+      for (const [xx, yy, wt] of [
+        [x0, y0, (1 - fx) * (1 - fy)],
+        [x0 + 1, y0, fx * (1 - fy)],
+        [x0, y0 + 1, (1 - fx) * fy],
+        [x0 + 1, y0 + 1, fx * fy]
+      ]) {
+        if (xx < 0 || yy < 0 || xx >= w || yy >= h || !wt) continue
+        const j = (yy * w + xx) * 4
+        const al = (d[j + 3] / 255) * wt
+        r += d[j] * al
+        g += d[j + 1] * al
+        b += d[j + 2] * al
+        a += al
+      }
+      const j = (y * w + x) * 4
+      if (a > 0) {
+        o[j] = r / a
+        o[j + 1] = g / a
+        o[j + 2] = b / a
+        o[j + 3] = a * 255
+      }
+    }
+  return out
+}
+
+/**
+ * Key the part out and register it to the illustration: scale/offset against where it belongs (when known),
+ * then a fine edge-based shift (image models move the drawing a few px).
+ */
+function registerPart(original: Img, part: Img, key: KeyColour, ref: Img, where?: { allow: Mask; cover: Mask }, notes?: string[], name = ''): Img {
+  let keyed = keyOut(resizeImg(part, original.w, original.h), key)
+  if (where) {
+    const fit = fitSimilarity(alphaMask(keyed), where.allow, where.cover, original.w, original.h, notes)
+    if (fit.s !== 1) {
+      keyed = warpSimilarity(keyed, fit)
+      notes?.push(`refit:${name}:${fit.s.toFixed(2)}`)
+    }
+    // share of the part lying where it belongs; low = the model drew a different part (invented hair): redraw
+    notes?.push(`q:${name}:${(fit.prec ?? 1).toFixed(2)}`)
+  }
+  const { dx, dy } = findShiftEdges(ref, flatten(keyed, WHITE), 10)
+  return dx || dy ? shiftImg(keyed, dx, dy) : keyed
+}
+
+function registerPartmap(original: Img, pm: Img): Img {
+  const r = resizeImg(pm, original.w, original.h)
+  const { dx, dy } = findShiftEdges(original, r, 12)
+  return dx || dy ? shiftImg(r, dx, dy) : r
+}
+
+function alphaMask(img: Img, thr = 128): Mask {
+  const m = new Uint8Array(img.w * img.h)
+  for (let i = 0; i < m.length; i++) m[i] = img.data[i * 4 + 3] >= thr ? 1 : 0
+  return m
+}
+
+function composite(w: number, h: number, layers: BuiltLayer[]): Img {
+  const out = makeImg(w, h)
+  const o = out.data
+  for (const l of layers) {
+    if (l.meta.role !== 'body' && l.meta.role !== 'hairBack' && l.meta.role !== 'hairFront' && l.meta.role !== 'face' && l.meta.role !== 'eye' && l.meta.role !== 'mouth' && l.meta.role !== 'hairAcc') continue
+    const { x: rx, y: ry } = l.meta.rect
+    const s = l.img
+    for (let y = 0; y < s.h; y++)
+      for (let x = 0; x < s.w; x++) {
+        const X = x + rx
+        const Y = y + ry
+        if (X < 0 || Y < 0 || X >= w || Y >= h) continue
+        const si = (y * s.w + x) * 4
+        const a = s.data[si + 3] / 255
+        if (!a) continue
+        const di = (Y * w + X) * 4
+        const da = o[di + 3] / 255
+        const oa = a + da * (1 - a)
+        for (let c = 0; c < 3; c++) o[di + c] = (s.data[si + c] * a + (o[di + c] * da * (1 - a))) / oa
+        o[di + 3] = oa * 255
+      }
+  }
+  return out
+}
+
+export async function buildFromParts(input: PartsInput, progress: Progress = () => {}): Promise<BuildResult> {
+  const O = input.original
+  const { w, h } = O
+  const n = w * h
+  const refO = flatten(O, WHITE)
+  progress('parts', 0.02)
+  const notes: string[] = []
+  // where the illustration has hair / anything at all (from its part map), when we have one
+  let hairO: Mask | null = null
+  let fgO: Mask | null = null
+  if (input.partmapOrig) {
+    const lab = majority(classify(registerPartmap(O, input.partmapOrig)), w, h)
+    hairO = new Uint8Array(n)
+    fgO = new Uint8Array(n)
+    for (let i = 0; i < n; i++) {
+      if (lab[i] === L.hair || lab[i] === L.headAcc) hairO[i] = 1
+      if (lab[i] !== L.none) fgO[i] = 1
+    }
+    if (count(hairO) < n * 0.003) hairO = null
+    if (count(fgO) < n * 0.02) fgO = null
+  }
+  const N = registerPart(O, input.nohair, input.key, refO, fgO && hairO ? { allow: dilate(fgO, w, h, 3), cover: fgO } : undefined, notes, 'nohair')
+  const refN = flatten(N, WHITE)
+  // variants were drawn from the hairless image: key and register them to it (an overlay never carries backdrop)
+  const onN = (v?: Img) => {
+    if (!v) return v
+    const k = keyOut(resizeImg(v, w, h), input.key)
+    const { dx, dy } = findShiftEdges(refN, flatten(k, WHITE), 10)
+    return dx || dy ? shiftImg(k, dx, dy) : k
+  }
+  // the hairless character goes through the regular builder: with no hair in the way it yields a clean face,
+  // eyes, mouth, expressions and body, plus the rig geometry
+  const inner = await buildModel(
+    {
+      original: N,
+      partmap: input.partmap,
+      eyesClosed: onN(input.eyesClosed),
+      mouthOpen: onN(input.mouthOpen),
+      mouthHalf: onN(input.mouthHalf),
+      expressions: input.expressions?.map((e) => ({ name: e.name, img: onN(e.img)! })),
+      analysis: input.analysis
+    },
+    (s, p) => progress(s, 0.05 + p * 0.75)
+  )
+  notes.push(...inner.notes.filter((x) => x !== 'no-bangs'), 'parts')
+  const rig = inner.rig
+  const eyeLine = rig.eyeLine
+  const faceCx = rig.faceCenter.x
+  const faceW = rig.faceRadius.x * 2
+  const lowerH = rig.faceRadius.y / 1.1
+  const chinY = eyeLine + lowerH
+
+  const Nm = alphaMask(N, 64)
+  const belowChin = new Uint8Array(n)
+  for (let i = Math.max(0, Math.round(chinY + lowerH * 0.2)) * w; i < n; i++) belowChin[i] = Nm[i]
+  const B = input.body ? registerPart(O, input.body, input.key, refN, { allow: dilate(Nm, w, h, 3), cover: belowChin }, notes, 'body') : null
+  const hairWhere = (behind: boolean) => (hairO ? { allow: behind ? or(dilate(hairO, w, h, 3), Nm) : dilate(hairO, w, h, 3), cover: hairO } : undefined)
+  const back = input.hairBack ? registerPart(O, input.hairBack, input.key, refO, hairWhere(true), notes, 'back') : null
+  const front = input.hairFront ? registerPart(O, input.hairFront, input.key, refO, hairWhere(false), notes, 'front') : null
+  progress('parts', 0.88)
+
+  // keep each drawn part where it can be: image models add strands (long hair on a short-haired boy, a lock
+  // hanging over the face) and grow the neck into a head-sized column
+  const clip = (img: Img, allowed: Mask) => {
+    const soft = smoothAlpha(allowed, w, h, 1.2, 1.6)
+    for (let i = 0; i < n; i++) img.data[i * 4 + 3] = Math.round(img.data[i * 4 + 3] * soft[i])
+  }
+  if (hairO) {
+    {
+      const hairZone = dilate(close(hairO, w, h, 3), w, h, Math.max(4, Math.round(w * 0.006)))
+      if (front) clip(front, hairZone)
+      // back hair may also sit behind the character (that is where it is drawn in), never out in the open
+      if (back) {
+        const z = hairZone.slice()
+        for (let i = 0; i < n; i++) if (Nm[i]) z[i] = 1
+        clip(back, z)
+      }
+      notes.push('hair-clipped')
+    }
+  }
+  if (B) {
+    // body: inside the hairless silhouette; above the chin only a neck-wide column up to the eyes
+    const bm = alphaMask(B)
+    const row = Math.min(h - 1, Math.round(chinY + lowerH * 0.2))
+    let nl = -1
+    let nr = -1
+    for (let x = Math.round(faceCx - faceW * 0.4); x <= Math.round(faceCx + faceW * 0.4); x++) {
+      if (x < 0 || x >= w || !bm[row * w + x]) continue
+      if (nl < 0) nl = x
+      nr = x
+    }
+    const allowed = dilate(Nm, w, h, 2)
+    for (let y = 0; y < Math.min(h, Math.round(chinY)); y++)
+      for (let x = 0; x < w; x++) {
+        const i = y * w + x
+        if (y < eyeLine || nl < 0 || x < nl - 2 || x > nr + 2) allowed[i] = 0
+        else allowed[i] = 1
+      }
+    clip(B, allowed)
+  }
+
+  let seq = 0
+  const make = (name: string, role: MbLayer['role'], src: Img, depth: number, extra: Partial<MbLayer> = {}): BuiltLayer | null => {
+    const a = new Uint8Array(n).fill(255)
+    const cut = cutout(src, a)
+    if (!cut) return null
+    return { meta: { id: `${role}-${seq++}`, name, role, group: role === 'body' ? 'body' : 'head', rect: cut.rect, depth, visible: true, opacity: 1, ...extra }, img: cut.img }
+  }
+  const side = (m: Mask) => {
+    let lx = 0
+    let ln = 0
+    let rx = 0
+    let rn = 0
+    for (let i = 0; i < n; i++)
+      if (m[i] && i / w > chinY) {
+        const x = i % w
+        if (x < faceCx) (lx += x), ln++
+        else (rx += x), rn++
+      }
+    return { ln, rn, lx: ln ? lx / ln : faceCx - faceW * 0.6, rx: rn ? rx / rn : faceCx + faceW * 0.6 }
+  }
+
+  const out: BuiltLayer[] = []
+  let hairBottom = chinY
+  if (back) {
+    const m = alphaMask(back)
+    const bb = bbox(m, w, h)
+    if (bb && count(m) > n * 0.002) {
+      hairBottom = Math.max(hairBottom, bb.y + bb.h)
+      const s = side(m)
+      const len = Math.max(lowerH, bb.y + bb.h - eyeLine)
+      const l = make('後ろ髪', 'hairBack', back, -0.3, {
+        physics: {
+          chains: [
+            { root: { x: faceCx - faceW * 0.4, y: eyeLine }, length: len, anchorX: s.lx },
+            { root: { x: faceCx + faceW * 0.4, y: eyeLine }, length: len, anchorX: s.rx }
+          ],
+          stiffness: 0.5,
+          damping: 0.5,
+          amount: 1
+        }
+      })
+      if (l) out.push(l)
+    }
+  }
+  // the front hair must close over the crown: a gap there shows a bald patch or back hair through the parting
+  if (front && hairO) {
+    const fm = alphaMask(front, 128)
+    let tot = 0
+    let cov = 0
+    const top = Math.round(eyeLine - lowerH * 0.6)
+    for (let y = 0; y < Math.max(0, top); y++)
+      for (let x = 0; x < w; x++) {
+        const i = y * w + x
+        if (Nm[i] && hairO[i]) (tot++, fm[i] && cov++)
+      }
+    if (tot > 200) {
+      // reported on the same 0..1 scale: 90% crown cover counts like 80% precision
+      const qc = Math.max(0, cov / tot - 0.1)
+      const k = notes.findIndex((x) => x.startsWith('q:front:'))
+      const q = Math.min(k >= 0 ? Number(notes[k].split(':')[2]) : 1, qc)
+      if (k >= 0) notes.splice(k, 1)
+      notes.push(`q:front:${q.toFixed(2)}`)
+    }
+  }
+  // bald head skin is only needed where the face shows or under the front hair (when the bangs swing); where the
+  // illustration has hair the front hair does not cover, the back hair must show instead of a bald patch
+  let faceAllowed: Float32Array | null = null
+  if (hairO && front) {
+    const m = new Uint8Array(n)
+    const fm = dilate(alphaMask(front, 64), w, h, Math.max(4, Math.round(faceW * 0.04)))
+    const hz = dilate(hairO, w, h, 1)
+    for (let i = 0; i < n; i++) m[i] = !hz[i] || fm[i] ? 1 : 0
+    faceAllowed = smoothAlpha(m, w, h, 1.5, 1.5)
+  }
+  for (const l of inner.layers) {
+    // the hairless build has no hair; a stray hair layer would be a part-map mistake
+    if (l.meta.role === 'hairBack' || l.meta.role === 'hairFront' || l.meta.role === 'hairAcc') continue
+    if (l.meta.role === 'face' && faceAllowed) {
+      const { x: rx, y: ry } = l.meta.rect
+      for (let y = 0; y < l.img.h; y++)
+        for (let x = 0; x < l.img.w; x++) {
+          const X = x + rx
+          const Y = y + ry
+          if (X < 0 || Y < 0 || X >= w || Y >= h) continue
+          const j = (y * l.img.w + x) * 4 + 3
+          l.img.data[j] = Math.round(l.img.data[j] * faceAllowed[Y * w + X])
+        }
+    }
+    if (l.meta.role === 'body' && B) {
+      const b = make('体', 'body', B, 0)
+      if (b) {
+        out.push(b)
+        continue
+      }
+    }
+    out.push({ meta: { ...l.meta, id: `${l.meta.role}-${seq++}` }, img: l.img })
+  }
+  if (front) {
+    const m = alphaMask(front)
+    const bb = bbox(m, w, h)
+    if (bb && count(m) > n * 0.001) {
+      hairBottom = Math.max(hairBottom, bb.y + bb.h)
+      const s = side(m)
+      const bangsCut = eyeLine + lowerH * 0.4
+      const bangsLen = Math.max(20, Math.min(bb.y + bb.h, bangsCut) - bb.y)
+      const chains = [{ root: { x: faceCx, y: bb.y }, length: bangsLen, anchorX: faceCx }]
+      const sideLen = Math.max(lowerH, bb.y + bb.h - eyeLine)
+      if (s.ln > n * 0.0005) chains.push({ root: { x: faceCx - faceW * 0.45, y: eyeLine }, length: sideLen, anchorX: s.lx })
+      if (s.rn > n * 0.0005) chains.push({ root: { x: faceCx + faceW * 0.45, y: eyeLine }, length: sideLen, anchorX: s.rx })
+      const l = make('前髪', 'hairFront', front, 0.5, {
+        physics: { chains, stiffness: 0.75, damping: 0.6, amount: chains.length > 1 ? 0.7 : 0.45 }
+      })
+      if (l) out.push(l)
+    }
+  } else notes.push('no-bangs')
+
+  const hairLen = Math.max(lowerH, hairBottom - eyeLine)
+  const lenRatio = hairLen / h
+  rig.hair.amount = lenRatio > 0.5 ? 1 : lenRatio > 0.25 ? 0.8 : 0.55
+
+  // labels keep the hairless build's parts (expressions added later are drawn on the hairless image too);
+  // hair only fills what was background there
+  const labels = inner.labels.slice()
+  for (const H of [back, front]) {
+    if (!H) continue
+    for (let i = 0; i < n; i++) if (H.data[i * 4 + 3] >= 128 && labels[i] === L.none) labels[i] = L.hair
+  }
+  progress('done', 1)
+  return { width: w, height: h, layers: out, rig, labels, character: composite(w, h, out), notes }
+}
+
+/** The hairless image is the source for expressions added later (they must match the face layer). */
+export function partsSource(input: PartsInput): Img {
+  return registerPart(input.original, input.nohair, input.key, flatten(input.original, WHITE))
+}

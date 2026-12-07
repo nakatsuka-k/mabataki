@@ -100,7 +100,7 @@ const smoothstep = (a: number, b: number, x: number) => {
   return t * t * (3 - 2 * t)
 }
 
-function classify(pm: Img): Uint8Array {
+export function classify(pm: Img): Uint8Array {
   const n = pm.w * pm.h
   const out = new Uint8Array(n)
   for (let i = 0; i < n; i++) {
@@ -122,7 +122,7 @@ function classify(pm: Img): Uint8Array {
 }
 
 /** 3x3 majority filter to clean JPEG fringes between flat regions. */
-function majority(lab: Uint8Array, w: number, h: number) {
+export function majority(lab: Uint8Array, w: number, h: number) {
   const out = lab.slice()
   const cnt = new Uint16Array(256)
   for (let y = 1; y < h - 1; y++) {
