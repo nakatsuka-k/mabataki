@@ -235,6 +235,92 @@ function registerPart(original: Img, part: Img, key: KeyColour, ref: Img, where?
   return dx || dy ? shiftImg(keyed, dx, dy) : keyed
 }
 
+/**
+ * One physics chain per hair strand: strand tips are the peaks of the hair's bottom outline (each lock hangs
+ * lower than the gaps beside it). Each chain reaches only across its own strand, so locks swing on their own over a
+ * still base, like the "base + swinging locks" layering of hand-made rigs — without cutting the drawing apart.
+ */
+function strandChains(m: Mask, w: number, h: number, rootAt: (x: number, top: number) => number, prom: number, maxN = 14) {
+  const bottom = new Float32Array(w).fill(-1)
+  const top = new Float32Array(w).fill(-1)
+  for (let x = 0; x < w; x++) {
+    let run = 0
+    for (let y = h - 1; y >= 0; y--) {
+      if (m[y * w + x]) {
+        if (++run >= 3) {
+          bottom[x] = y + 2
+          break
+        }
+      } else run = 0
+    }
+    for (let y = 0; y < h; y++)
+      if (m[y * w + x]) {
+        top[x] = y
+        break
+      }
+  }
+  // smooth inside runs of valid columns
+  const b = new Float32Array(w).fill(-1)
+  for (let x = 0; x < w; x++) {
+    if (bottom[x] < 0) continue
+    let sum = 0
+    let k = 0
+    for (let d = -3; d <= 3; d++) if (x + d >= 0 && x + d < w && bottom[x + d] >= 0) (sum += bottom[x + d]), k++
+    b[x] = sum / k
+  }
+  // candidate peaks (centre of plateaus), with valleys between neighbours; drop the least prominent until all pass
+  let peaks: number[] = []
+  for (let x = 1; x < w - 1; x++) {
+    if (b[x] < 0) continue
+    let l = x - 1
+    while (l >= 0 && b[l] === b[x]) l--
+    let r = x + 1
+    while (r < w && b[r] === b[x]) r++
+    if ((l < 0 || b[l] < b[x]) && (r >= w || b[r] < b[x])) {
+      peaks.push(Math.round((l + r) / 2))
+      x = r - 1
+    }
+  }
+  const valley = (a: number, c: number) => {
+    // lowest bottom (smallest y) between two peaks; a column without hair is a hard valley
+    let vx = a
+    let vy = Infinity
+    for (let x = a; x <= c; x++) {
+      const y = b[x] < 0 ? -Infinity : b[x]
+      if (y < vy) (vy = y), (vx = x)
+    }
+    return { x: vx, y: vy }
+  }
+  for (;;) {
+    let worst = -1
+    let wp = Infinity
+    for (let i = 0; i < peaks.length; i++) {
+      const lv = i > 0 ? valley(peaks[i - 1], peaks[i]).y : -Infinity
+      const rv = i < peaks.length - 1 ? valley(peaks[i], peaks[i + 1]).y : -Infinity
+      const pr = b[peaks[i]] - Math.max(lv, rv)
+      if (pr < wp) (wp = pr), (worst = i)
+    }
+    if (worst < 0 || (wp >= prom && peaks.length <= maxN)) break
+    peaks.splice(worst, 1)
+  }
+  const chains: { root: { x: number; y: number }; length: number; anchorX: number; width: number; k: number }[] = []
+  peaks.forEach((px, i) => {
+    let x0 = px
+    while (x0 > 0 && b[x0 - 1] >= 0) x0--
+    let x1 = px
+    while (x1 < w - 1 && b[x1 + 1] >= 0) x1++
+    const lx = i > 0 ? Math.max(x0, valley(peaks[i - 1], px).x) : x0
+    const rx = i < peaks.length - 1 ? Math.min(x1, valley(px, peaks[i + 1]).x) : x1
+    const rootY = Math.max(top[px] + 6, rootAt(px, top[px]))
+    const len = b[px] - rootY
+    if (len < prom * 2) return
+    // deterministic stiffness spread 0.8..1.2 so neighbours drift out of phase
+    const k = 0.8 + 0.4 * (((px * 2654435761) >>> 0) % 1000) / 1000
+    chains.push({ root: { x: px, y: rootY }, length: len, anchorX: px, width: Math.max(8, (rx - lx) * 0.45), k })
+  })
+  return chains
+}
+
 function registerPartmap(original: Img, pm: Img): Img {
   const r = resizeImg(pm, original.w, original.h)
   const { dx, dy } = findShiftEdges(original, r, 12)
@@ -250,6 +336,14 @@ function alphaMask(img: Img, thr = 128): Mask {
 function composite(w: number, h: number, layers: BuiltLayer[]): Img {
   const out = makeImg(w, h)
   const o = out.data
+  // irises are drawn larger than they show (completed under the lids) and clipped to the eye white
+  const white = new Uint8Array(w * h)
+  for (const l of layers) {
+    if (l.meta.role !== 'eyeMask') continue
+    const { x: rx, y: ry } = l.meta.rect
+    for (let y = 0; y < l.img.h; y++)
+      for (let x = 0; x < l.img.w; x++) if (l.img.data[(y * l.img.w + x) * 4 + 3] > 127 && x + rx < w && y + ry < h) white[(y + ry) * w + x + rx] = 1
+  }
   for (const l of layers) {
     if (l.meta.role !== 'body' && l.meta.role !== 'hairBack' && l.meta.role !== 'hairFront' && l.meta.role !== 'face' && l.meta.role !== 'eye' && l.meta.role !== 'iris' && l.meta.role !== 'mouth' && l.meta.role !== 'hairAcc') continue
     const { x: rx, y: ry } = l.meta.rect
@@ -260,7 +354,7 @@ function composite(w: number, h: number, layers: BuiltLayer[]): Img {
         const Y = y + ry
         if (X < 0 || Y < 0 || X >= w || Y >= h) continue
         const si = (y * s.w + x) * 4
-        const a = s.data[si + 3] / 255
+        const a = l.meta.role === 'iris' && !white[Y * w + X] ? 0 : s.data[si + 3] / 255
         if (!a) continue
         const di = (Y * w + X) * 4
         const da = o[di + 3] / 255
@@ -488,12 +582,17 @@ export async function buildFromParts(input: PartsInput, progress: Progress = () 
       hairBottom = Math.max(hairBottom, bb.y + bb.h)
       const s = side(m)
       const len = Math.max(lowerH, bb.y + bb.h - eyeLine)
+      // strand chains when the outline shows separate locks, else the two-sided swing
+      const sc = strandChains(m, w, h, () => eyeLine, Math.max(8, faceW * 0.05))
       const l = make('後ろ髪', 'hairBack', back, -0.3, {
         physics: {
-          chains: [
-            { root: { x: faceCx - faceW * 0.4, y: eyeLine }, length: len, anchorX: s.lx },
-            { root: { x: faceCx + faceW * 0.4, y: eyeLine }, length: len, anchorX: s.rx }
-          ],
+          chains:
+            sc.length >= 2
+              ? sc
+              : [
+                  { root: { x: faceCx - faceW * 0.4, y: eyeLine }, length: len, anchorX: s.lx },
+                  { root: { x: faceCx + faceW * 0.4, y: eyeLine }, length: len, anchorX: s.rx }
+                ],
           stiffness: 0.5,
           damping: 0.5,
           amount: 1
@@ -563,12 +662,27 @@ export async function buildFromParts(input: PartsInput, progress: Progress = () 
       const s = side(m)
       const bangsCut = eyeLine + lowerH * 0.4
       const bangsLen = Math.max(20, Math.min(bb.y + bb.h, bangsCut) - bb.y)
-      const chains = [{ root: { x: faceCx, y: bb.y }, length: bangsLen, anchorX: faceCx }]
+      let chains: { root: { x: number; y: number }; length: number; anchorX: number; width?: number; k?: number }[] = [
+        { root: { x: faceCx, y: bb.y }, length: bangsLen, anchorX: faceCx }
+      ]
       const sideLen = Math.max(lowerH, bb.y + bb.h - eyeLine)
       if (s.ln > n * 0.0005) chains.push({ root: { x: faceCx - faceW * 0.45, y: eyeLine }, length: sideLen, anchorX: s.lx })
       if (s.rn > n * 0.0005) chains.push({ root: { x: faceCx + faceW * 0.45, y: eyeLine }, length: sideLen, anchorX: s.rx })
+      // per-lock chains: the crown stays put, each bang and side lock swings from its own root (hairline over the
+      // forehead, the temple for locks beside the face)
+      const sc = strandChains(
+        m,
+        w,
+        h,
+        (x) => {
+          const t = Math.min(1, Math.max(0, (Math.abs(x - faceCx) - faceW * 0.25) / (faceW * 0.25)))
+          return eyeLine - lowerH * (0.85 - 0.45 * t)
+        },
+        Math.max(5, faceW * 0.035)
+      )
+      if (sc.length >= 2) chains = sc
       const l = make('前髪', 'hairFront', front, 0.5, {
-        physics: { chains, stiffness: 0.75, damping: 0.6, amount: chains.length > 1 ? 0.7 : 0.45 }
+        physics: { chains, stiffness: 0.75, damping: 0.6, amount: chains.length > 3 ? 0.8 : chains.length > 1 ? 0.7 : 0.45 }
       })
       if (l) out.push(l)
     }

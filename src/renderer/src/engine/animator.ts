@@ -342,7 +342,7 @@ export class Animator {
         prevs[ci] = root
         // longer hair is heavier: lower natural frequency
         const heavy = Math.sqrt(clamp(H * 0.25 / Math.max(20, c.length), 0.35, 1.6))
-        const stiff = (0.25 + 1.5 * l.physics!.stiffness * rig.hair.stiffness * 2) * 60 * heavy
+        const stiff = (0.25 + 1.5 * l.physics!.stiffness * rig.hair.stiffness * 2) * 60 * heavy * (c.k ?? 1)
         // damping ratio 0.3..0.8 (default ~0.55; measured on the coupled 3-node chain): one visible overshoot (~15%) after a jump, then it settles in under a second, like something with weight
         const zeta = 0.3 + 0.5 * clamp(l.physics!.damping * rig.hair.damping * 2, 0, 1)
         const amt = l.physics!.amount * rig.hair.amount

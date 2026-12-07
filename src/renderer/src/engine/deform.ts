@@ -19,8 +19,10 @@ export interface Mesh {
 
 export function buildMesh(layer: MbLayer): Mesh {
   const { w, h, x, y } = layer.rect
-  const cols = clamp(Math.round(w / 22), 3, 48)
-  const rows = clamp(Math.round(h / 22), 3, 48)
+  // strand-level hair physics needs a finer grid so neighbouring strands can move apart
+  const cell = layer.physics && layer.physics.chains.some((c) => c.width) ? 12 : 22
+  const cols = clamp(Math.round(w / cell), 3, 80)
+  const rows = clamp(Math.round(h / cell), 3, 80)
   const n = (cols + 1) * (rows + 1)
   const rest = new Float32Array(n * 2)
   const uv = new Float32Array(n * 2)
@@ -263,7 +265,7 @@ export function deformLayer(model: MbModel, layer: MbLayer, mesh: Mesh, pose: Po
           ox = lerp(nodes[1].x, nodes[2].x, f - 2)
           oy = lerp(nodes[1].y, nodes[2].y, f - 2)
         }
-        const spread = Math.max(40, Math.abs(ch.length) * 0.6)
+        const spread = ch.width ?? Math.max(40, Math.abs(ch.length) * 0.6)
         const wx = chains.length > 1 ? Math.exp(-(((rx - ch.anchorX) / spread) ** 2)) : 1
         const ease = Math.pow(d, 1.25)
         dx += ox * ease * wx

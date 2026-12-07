@@ -29,6 +29,10 @@ export interface PhysicsChain {
   length: number
   /** Horizontal center of influence for multi-chain layers (model px). */
   anchorX: number
+  /** Horizontal reach of the chain (model px, Gaussian sigma). Strand chains are narrow; default ~0.6 x length. */
+  width?: number
+  /** Spring stiffness multiplier, so neighbouring strands do not swing in lockstep. */
+  k?: number
 }
 
 export interface MbLayer {

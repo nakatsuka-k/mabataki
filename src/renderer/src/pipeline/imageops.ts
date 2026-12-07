@@ -956,7 +956,13 @@ export function keyOut(img: Img, key: KeyColour): Img {
   const a = new Float32Array(n)
   // image models soften and chroma-subsample edges, so the 1-2px outline against the key comes back key-tinted
   // and part-transparent by the linear model: stretch the alpha so an outline core reads as opaque
-  for (let i = 0; i < n; i++) a[i] = Math.min(1, Math.max(0, (1 - (dom(i * 4) - kd * 0.08) / (kd * 0.82) - 0.08) / 0.8))
+  // and their edges are 3-5px soft where the illustration's are ~2px: a contrast curve around half coverage keeps
+  // the line solid and drops the faint tail (which otherwise reads as a grey smear beside every outline)
+  for (let i = 0; i < n; i++) {
+    const lin = Math.min(1, Math.max(0, 1 - (dom(i * 4) - kd * 0.08) / (kd * 0.82)))
+    const t = Math.min(1, Math.max(0, (lin - 0.25) / 0.5))
+    a[i] = t * t * (3 - 2 * t)
+  }
   // backdrop = solid key patches plus every key-tinted pixel connected to them (edges, thin gaps between strands).
   // Key-ish colour that no such path reaches (green eyes, a green tie inside the outline) stays opaque.
   const solid = new Uint8Array(n)
@@ -1022,6 +1028,59 @@ export function keyOut(img: Img, key: KeyColour): Img {
     o[j + 2] = b
     o[j + 3] = Math.round(al * 255)
   }
+  // Spill that survives the despill shows as a cold grey-green cast on lines near the backdrop (image models tint
+  // the outline toward the key). Where a pixel was key-tinted, keep its brightness but take the hue of the part's
+  // own colour a few px inside, so a lavender outline stays lavender and a brown one brown.
+  {
+    const known = new Uint8Array(n)
+    const fill = new Uint8Array(n)
+    for (let i = 0; i < n; i++) {
+      if (a[i] <= 0) continue
+      if (dist[i] > 6 && a[i] >= 0.97) known[i] = 1
+      else if (dist[i] <= 6) fill[i] = 1
+    }
+    if (count(known) > 50) {
+      const ref = cloneImg(out)
+      pushPull(ref, known, fill)
+      for (let i = 0; i < n; i++) {
+        if (!fill[i]) continue
+        const j = i * 4
+        const spill = key === 'green' ? d[j + 1] - (d[j] + d[j + 2]) / 2 : (d[j] + d[j + 2]) / 2 - d[j + 1]
+        if (spill <= 4) continue
+        const t = Math.min(1, (spill - 4) / 26)
+        const L = o[j] * 0.3 + o[j + 1] * 0.59 + o[j + 2] * 0.11
+        const rL = Math.max(1, ref.data[j] * 0.3 + ref.data[j + 1] * 0.59 + ref.data[j + 2] * 0.11)
+        for (let c = 0; c < 3; c++) o[j + c] = o[j + c] * (1 - t) + Math.min(255, (ref.data[j + c] * L) / rL) * t
+      }
+    }
+  }
+  // Silhouettes of drawn parts are outlined. A soft rim pixel is part of that outline, so it takes the colour of the
+  // darkest solid pixel next to it; a colour interpolated from inside comes out lighter than the line and reads as
+  // a pale grey-green rim on dark backgrounds or over the face.
+  const rim = new Uint8Array(n)
+  for (let i = 0; i < n; i++) if (a[i] > 0 && a[i] < 0.97 && dist[i] <= 3) rim[i] = 1
+  const src = new Uint8ClampedArray(o)
+  for (let y = 2; y < h - 2; y++)
+    for (let x = 2; x < w - 2; x++) {
+      const i = y * w + x
+      if (!rim[i]) continue
+      let best = -1
+      let bl = 1e9
+      for (let dy = -2; dy <= 2; dy++)
+        for (let dx = -2; dx <= 2; dx++) {
+          const q = i + dy * w + dx
+          if (a[q] < 0.97) continue
+          const L = src[q * 4] * 0.3 + src[q * 4 + 1] * 0.59 + src[q * 4 + 2] * 0.11
+          if (L < bl) (bl = L), (best = q)
+        }
+      const j = i * 4
+      const Lc = src[j] * 0.3 + src[j + 1] * 0.59 + src[j + 2] * 0.11
+      if (best >= 0 && bl < Lc) {
+        o[j] = src[best * 4]
+        o[j + 1] = src[best * 4 + 1]
+        o[j + 2] = src[best * 4 + 2]
+      }
+    }
   return out
 }
 

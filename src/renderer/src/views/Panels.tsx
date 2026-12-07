@@ -267,7 +267,7 @@ export function MotionInspector() {
     const x = Math.min(1, Math.max(0, (e.clientX - b.left) / b.width))
     const y = Math.min(1, Math.max(0, (e.clientY - b.top) / b.height))
     setXy({ x, y })
-    live.manual = { yaw: (x - 0.5) * 2, pitch: (y - 0.5) * 2 }
+    live.manual = { ...live.manual, yaw: (x - 0.5) * 2, pitch: (y - 0.5) * 2 }
   }
 
   return (
@@ -285,7 +285,7 @@ export function MotionInspector() {
           onPointerMove={onPad}
           onDoubleClick={() => {
             setXy({ x: 0.5, y: 0.5 })
-            live.manual = { yaw: 0, pitch: 0 }
+            live.manual = { ...live.manual, yaw: 0, pitch: 0 }
           }}
         >
           <i style={{ left: `${xy.x * 100}%`, top: `${xy.y * 100}%` }} />

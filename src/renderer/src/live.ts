@@ -9,7 +9,7 @@ export const live = {
   voice: new VoiceMeter(),
   lastFace: null as FaceFrame | null,
   micMouth: true,
-  manual: { yaw: 0, pitch: 0 },
+  manual: { yaw: 0, pitch: 0, gazeX: 0, gazeY: 0 },
   level: 0,
   broadcasting: true,
   lastSend: 0
@@ -80,9 +80,10 @@ export function feedInput(dt: number) {
     inp.pitch = live.manual.pitch
     inp.roll = 0
     inp.bodyX = 0
-    inp.gazeX = 0
-    inp.gazeY = 0
-    inp.gazeTracked = false
+    // (manual gaze is for scripted checks; 0 = idle eye darts)
+    inp.gazeX = live.manual.gazeX
+    inp.gazeY = live.manual.gazeY
+    inp.gazeTracked = !!(live.manual.gazeX || live.manual.gazeY)
     inp.eyeL = 1
     inp.eyeR = 1
     inp.mouth = live.micMouth ? v.mouth : 0
