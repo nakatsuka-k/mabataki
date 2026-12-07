@@ -7,7 +7,9 @@ https://github.com/sa2kiryo/Keshin2D-Unlimited. The face-edit prompt rules in `s
 wider than when closed, describe movements instead of emotions) and the hair damping target follow its
 `partsgen/KNOWHOW.md`. Drawing the hairless character, front hair, back hair and neck-down body as separate
 images (`src/main/prompts.ts`, `src/renderer/src/pipeline/parts.ts`) follows the method of its `partsgen/`
-(prompts written anew for Gemini; no code copied).
+(prompts written anew for Gemini; no code copied). The hair-lock motion in `src/renderer/src/engine/deform.ts`
+(`deformLock`: length-preserving cantilever bend, still first part, soft swing limits) and the two-stage lock
+pendulum in `animator.ts` follow `js/hair.js` of Keshin2D Unlimited.
 
 ```
 MIT License

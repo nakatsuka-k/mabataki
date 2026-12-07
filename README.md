@@ -45,7 +45,11 @@ so every face piece shares one source. `src/renderer/src/pipeline/parts.ts` then
 5. **Patches holes**: hair the illustration shows but no drawn part covers (twin tails drawn thinner, a lock moved)
    is taken from the illustration itself, matted, and placed under the drawn part (front hair over the face/body,
    back hair elsewhere).
-6. Builds face, eyes, mouth and expressions from the hairless image with the regular builder below, and stacks
+6. **Cuts the hair into locks**, one layer each (the bangs, the locks beside the face, the back hair), along the
+   drawn lines between strands (a zone flood, then each lock grown up from its tip), with a still base under the
+   front locks so a gap between swinging locks shows hair. Each lock is a two-stage pendulum that moves rigidly with
+   the head and bends along its axis without stretching (after Keshin2D Unlimited's hair clumps): no rubbery warping.
+7. Builds face, eyes, mouth and expressions from the hairless image with the regular builder below, and stacks
    back hair → body → face → front hair. Parts that still lie mostly outside where they belong are redrawn once.
 
 ### Cut from the illustration (fallback, or with the option off)
