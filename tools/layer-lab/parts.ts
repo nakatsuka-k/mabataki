@@ -1,5 +1,6 @@
 // usage: npx jiti tools/layer-lab/parts.ts <dir>   (drawn-parts build; dir: orig nohair front back body partmap partmapOrig
 // eyesClosed mouthOpen mouthHalf [expr1 expr2] as raw 896x1200 RGBA .rgba; output in <dir>/out like build.ts, eval.py works on it)
+import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs'
 import { buildFromParts, partsSource } from '../../src/renderer/src/pipeline/parts.ts'
 const dir = process.argv[2]
 const W = 896, H = 1200
