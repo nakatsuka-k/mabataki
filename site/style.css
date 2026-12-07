@@ -49,7 +49,6 @@ h2 {
   letter-spacing: 0.08em;
   color: var(--mute);
   margin: 0 0 18px;
-  text-transform: uppercase;
 }
 .fine {
   font-size: 13px;

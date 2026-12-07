@@ -3,6 +3,8 @@
 **一枚絵が、まばたきする。** 立ち絵を1枚入れると、髪・顔・目・口をレイヤーに分けてリグを組み、
 カメラとマイクで動く配信用モデルにするデスクトップアプリです（macOS / Windows）。
 
+**ダウンロード: https://mabataki-bps.pages.dev** （[Releases](https://github.com/nakatsuka-k/mabataki/releases/latest) からも入手できます）
+
 - 一枚絵 → 自動レイヤー分け（体・後ろ髪・顔・目・目閉じ・口・口開き・前髪・表情）
 - 首振り・まばたき・口パク・髪の揺れ・ジャンプ（ぴょんぴょん）・うなずき・首かしげ
 - Webカメラで顔トラッキング（MediaPipe、映像は端末の外に出ません）、マイクで口パク
@@ -44,7 +46,11 @@ npm install          # also copies the MediaPipe runtime + face model into src/r
 npm run dev          # electron-vite dev server
 npm run typecheck
 npm run dist:mac     # or dist:win
+npm run site:dev     # landing page (site/), deployed to Cloudflare Pages
 ```
+
+Releases: push a `v*` tag; GitHub Actions builds the macOS dmg/zip (arm64 + x64) and the Windows installer and
+attaches them to the release. Builds are not code-signed yet, so macOS asks for right-click → Open on first launch.
 
 Prior art we learned from: [pymatting](https://github.com/pymatting/pymatting) (foreground estimation),
 [See-through](https://github.com/shitagaki-lab/see-through) (anime layer decomposition),
