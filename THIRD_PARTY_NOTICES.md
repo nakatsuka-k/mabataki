@@ -9,7 +9,9 @@ wider than when closed, describe movements instead of emotions) and the hair dam
 images (`src/main/prompts.ts`, `src/renderer/src/pipeline/parts.ts`) follows the method of its `partsgen/`
 (prompts written anew for Gemini; no code copied). The hair-lock motion in `src/renderer/src/engine/deform.ts`
 (`deformLock`: length-preserving cantilever bend, still first part, soft swing limits) and the two-stage lock
-pendulum in `animator.ts` follow `js/hair.js` of Keshin2D Unlimited.
+pendulum in `animator.ts` follow `js/hair.js` of Keshin2D Unlimited. The look-at model (eyes first, head after with a
+short lag, a blink on long gaze shifts, a little tilt when turning), the blink shape and the self-acting mode
+(`src/renderer/src/engine/autoact.ts`) follow the ideas of its `js/input.js` (no code copied).
 
 ```
 MIT License

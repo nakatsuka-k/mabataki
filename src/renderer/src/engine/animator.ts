@@ -1,6 +1,6 @@
 import type { InputParams, MbLayer, MbModel, Vec2 } from './types'
 
-export type MotionName = 'jump' | 'hop' | 'nod' | 'shake' | 'tilt' | 'wiggle' | 'surprise'
+export type MotionName = 'jump' | 'hop' | 'nod' | 'shake' | 'tilt' | 'wiggle' | 'surprise' | 'nodSmall'
 
 export interface Pose {
   yaw: number
@@ -84,6 +84,10 @@ export class Animator {
   private smoothed = { yaw: 0, pitch: 0, roll: 0, mouth: 0, mouthWide: 0, eyeL: 1, eyeR: 1, bodyX: 0, gazeX: 0, gazeY: 0 }
   // idle eye darts (saccades): a fixation target that jumps every 0.6-3 s, plus a small drift
   private dart = { x: 0, y: 0, next: 1.5 }
+  // look-at: head target (delayed), head position and velocity of a critically damped spring, last look target
+  private att = { tx: 0, ty: 0, hx: 0, hy: 0, vx: 0, vy: 0, lx: 0, ly: 0, pend: [] as { t: number; x: number; y: number }[], on: false }
+  // talking: voice envelope and time since the voice was last quiet
+  private talk = { env: 0, quiet: 1 }
 
   constructor(model: MbModel, input: InputParams) {
     this.model = model
@@ -176,15 +180,48 @@ export class Animator {
       gx = clamp(gx + d.x * rig.idle.motion, -1, 1)
       gy = clamp(gy + d.y * rig.idle.motion, -1, 1)
     }
-    const kg = 1 - Math.exp(-dt * (inp.gazeTracked ? 25 : 45))
+    // --- Look-at: eyes first, head after (pointer, auto acting) ---
+    let lookYaw = 0
+    let lookPitch = 0
+    const looking = inp.lookX !== undefined && !this.trackedHead
+    if (looking) {
+      const a = this.att
+      const lx = clamp(inp.lookX ?? 0, -1, 1)
+      const ly = clamp(inp.lookY ?? 0, -1, 1)
+      // a big jump of attention: blink while the eyes travel (the eyes shut on long saccades)
+      if (a.on && Math.hypot(lx - a.lx, ly - a.ly) > 0.45 && !this.trackedEyes && this.blinkT < this.nextBlink - 0.2) this.blinkT = this.nextBlink
+      if (!a.on || Math.hypot(lx - a.lx, ly - a.ly) > 0.02) a.pend.push({ t: t + 0.09, x: lx * 0.62, y: ly * 0.55 })
+      a.lx = lx
+      a.ly = ly
+      a.on = true
+      while (a.pend.length && a.pend[0].t <= t) {
+        const p = a.pend.shift()!
+        a.tx = p.x
+        a.ty = p.y
+      }
+      // critically damped: starts briskly, settles without overshoot (~0.35 s)
+      const w = 11
+      a.vx += (w * w * (a.tx - a.hx) - 2 * w * a.vx) * dt
+      a.vy += (w * w * (a.ty - a.hy) - 2 * w * a.vy) * dt
+      a.hx += a.vx * dt
+      a.hy += a.vy * dt
+      lookYaw = a.hx
+      lookPitch = a.hy
+      // the eyes cover what the head has not turned yet
+      gx = clamp((lx - a.hx) * 1.35, -1, 1)
+      gy = clamp((ly - a.hy) * 1.2, -1, 1)
+    } else this.att.on = false
+    const kg = 1 - Math.exp(-dt * (inp.gazeTracked || looking ? 30 : 45))
     s.gazeX += (gx - s.gazeX) * kg
     s.gazeY += (gy - s.gazeY) * kg
 
     // --- Idle motion ---
     const idle = this.autoIdle ? rig.idle.motion * (this.trackedHead ? 0.25 : 1) : 0
-    let yaw = s.yaw + idle * 0.16 * noise1(t * 0.35, 1)
-    let pitch = s.pitch + idle * 0.1 * noise1(t * 0.3, 2)
-    let rollN = s.roll + idle * 0.18 * noise1(t * 0.27, 3)
+    const idleK = looking ? 0.45 : 1
+    let yaw = (looking ? lookYaw : s.yaw) + idle * idleK * 0.16 * noise1(t * 0.35, 1)
+    let pitch = (looking ? lookPitch : s.pitch) + idle * idleK * 0.1 * noise1(t * 0.3, 2)
+    // turning to look also tilts the head a little the same way
+    let rollN = s.roll + (looking ? lookYaw * 0.22 : 0) + idle * 0.18 * noise1(t * 0.27, 3)
     let bodyRollN = idle * 0.5 * noise1(t * 0.22, 4) + s.roll * rig.body.follow
     let bodyX = s.bodyX * rig.faceRadius.x * 0.4
 
@@ -218,6 +255,12 @@ export class Animator {
           rollN += Math.sin(p * Math.PI * 2 * 2.6 + 0.6) * 0.6 * e
           break
         }
+        case 'nodSmall': {
+          // one short nod at the start of a phrase
+          const env = Math.sin(Math.PI * clamp(p / 0.32, 0, 1))
+          pitch += 0.16 * env
+          break
+        }
         case 'surprise': {
           const env = smooth(0, 0.08, p) * (1 - smooth(0.5, 0.9, p))
           extraLiftSquash -= 0.06 * env
@@ -228,6 +271,22 @@ export class Animator {
       }
     }
     this.motions = this.motions.filter((m) => m.t < 2)
+
+    // --- Talking: the head moves with the voice, a small nod where a phrase starts ---
+    {
+      const v = Math.max(inp.voice, s.mouth * 0.8)
+      const tk = this.talk
+      tk.env += (v - tk.env) * (1 - Math.exp(-dt * (v > tk.env ? 14 : 4)))
+      if (v < 0.12) tk.quiet += dt
+      else {
+        if (tk.quiet > 0.45 && !this.motions.some((m) => m.name === 'nodSmall')) this.motions.push({ name: 'nodSmall', t: 0 })
+        tk.quiet = 0
+      }
+      const e = clamp(tk.env * 1.6, 0, 1) * rig.idle.motion
+      pitch += e * 0.06 * noise1(t * 2.3, 21)
+      yaw += e * 0.05 * noise1(t * 1.7, 22)
+      rollN += e * 0.08 * noise1(t * 1.3, 23)
+    }
 
     // --- Voice hop (PNGTuber style) ---
     if (rig.voiceHop > 0) {
@@ -277,12 +336,13 @@ export class Animator {
       this.blinkT += dt
       if (this.blinkT > this.nextBlink) {
         const bt = this.blinkT - this.nextBlink
-        const close = 0.07
-        const open = 0.12
+        // closing speeds up, opening slows down (lids fall quickly and lift more gently)
+        const close = 0.075
+        const open = 0.14
         let v = 1
-        if (bt < close) v = 1 - bt / close
+        if (bt < close) v = 1 - (bt / close) ** 2
         else if (bt < close + 0.03) v = 0
-        else if (bt < close + 0.03 + open) v = (bt - close - 0.03) / open
+        else if (bt < close + 0.03 + open) v = 1 - (1 - (bt - close - 0.03) / open) ** 2
         else {
           v = 1
           if (this.blinkDouble) {

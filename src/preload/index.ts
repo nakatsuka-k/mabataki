@@ -37,6 +37,7 @@ const api = {
     askMic: () => ipcRenderer.invoke('media:askMic')
   },
   sample: () => ipcRenderer.invoke('sample:bytes'),
+  cursor: (): Promise<{ x: number; y: number; w: number; h: number } | null> => ipcRenderer.invoke('cursor'),
   openExternal: (url: string) => ipcRenderer.invoke('shell:open', url),
   on: (channel: 'hotkey' | 'pose' | 'overlay:closed', fn: (...args: unknown[]) => void) => {
     const h = (_e: unknown, ...args: unknown[]) => fn(...args)

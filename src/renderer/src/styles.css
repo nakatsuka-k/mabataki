@@ -343,3 +343,7 @@ input[type='range']:active::-webkit-slider-thumb { transform: scale(1.25); }
 .qv.good { color: var(--ok); }
 .qv.ok { color: var(--warn); }
 .qv.bad { color: var(--live); }
+
+.nine { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; margin-top: 8px; }
+.nine .btn { height: 26px; padding: 0; justify-content: center; font-size: 13px; }
+.nine .btn.on { background: var(--accent-wash); color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }

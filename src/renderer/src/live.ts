@@ -3,6 +3,7 @@ import type { Pose } from './engine/animator'
 import { FaceTracker, type FaceFrame } from './tracking/face'
 import { VoiceMeter } from './tracking/audio'
 import { player, useApp } from './store'
+import { AutoActor } from './engine/autoact'
 
 export const live = {
   face: null as FaceTracker | null,
@@ -12,7 +13,13 @@ export const live = {
   manual: { yaw: 0, pitch: 0, gazeX: 0, gazeY: 0 },
   level: 0,
   broadcasting: true,
-  lastSend: 0
+  lastSend: 0,
+  /** without a camera: look at the desktop cursor / act on its own / stay still */
+  idleMode: 'mouse' as 'mouse' | 'auto' | 'off',
+  cursor: null as { x: number; y: number; w: number; h: number } | null,
+  cursorT: 0,
+  cursorMoved: 0,
+  actor: new AutoActor(() => player.current?.model?.expressions.map((e) => e.name) ?? [])
 }
 
 ;(window as unknown as { __mabataki: object }).__mabataki = { ...(window as unknown as { __mabataki: object }).__mabataki, live }
@@ -90,8 +97,35 @@ export function feedInput(dt: number) {
     inp.mouthWide = live.micMouth ? v.wide : 0
     p.animator.trackedEyes = false
     p.animator.trackedHead = false
+    inp.lookX = undefined
+    inp.lookY = undefined
   }
   inp.voice = v.level
+  // no camera, nobody steering by hand: follow the desktop cursor, or act on its own
+  const steering = !!(live.manual.yaw || live.manual.pitch || live.manual.gazeX || live.manual.gazeY)
+  if (!(f && f.found) && !steering) {
+    if (live.idleMode === 'mouse') {
+      const now = performance.now()
+      if (now - live.cursorT > 33) {
+        live.cursorT = now
+        window.mb.cursor?.().then((c) => {
+          if (c && live.cursor && (Math.abs(c.x - live.cursor.x) > 2 || Math.abs(c.y - live.cursor.y) > 2)) live.cursorMoved = performance.now()
+          live.cursor = c
+        })
+      }
+      const c = live.cursor
+      if (c) {
+        inp.lookX = Math.max(-1, Math.min(1, c.x / (c.w * 0.45)))
+        inp.lookY = Math.max(-1, Math.min(1, c.y / (c.h * 0.6)))
+        inp.gazeTracked = true
+      }
+    } else if (live.idleMode === 'auto') {
+      const mouth = inp.mouth
+      live.actor.step(dt, inp, p.animator)
+      // the real voice still drives the mouth when the mic is on
+      if (mouth > inp.mouth) inp.mouth = mouth
+    }
+  }
 }
 
 /** Pose -> compact JSON for the OBS stage / overlay window. */

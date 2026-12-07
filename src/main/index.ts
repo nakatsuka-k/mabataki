@@ -232,6 +232,14 @@ function registerIpc() {
     const p = app.isPackaged ? join(process.resourcesPath, 'sample.mbtk') : join(__dirname, '../../resources/sample.mbtk')
     return readFileSync(p)
   })
+  // desktop cursor relative to the main window, for "look at the mouse" without a camera (VTube Studio style)
+  ipcMain.handle('cursor', () => {
+    const p = screen.getCursorScreenPoint()
+    const b = main?.getBounds()
+    const d = screen.getDisplayNearestPoint(p).workArea
+    if (!b) return null
+    return { x: p.x - (b.x + b.width / 2), y: p.y - (b.y + b.height * 0.35), w: d.width, h: d.height }
+  })
   ipcMain.handle('shell:open', (_e, url: string) => {
     if (/^https?:\/\//.test(url)) shell.openExternal(url)
   })

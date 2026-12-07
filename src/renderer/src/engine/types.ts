@@ -132,6 +132,13 @@ export interface InputParams {
   gazeY?: number
   /** True when gazeX/Y come from a tracker or a pointer (no idle eye darts on top). */
   gazeTracked?: boolean
+  /**
+   * Where the character looks (-1..1, > 0 = viewer's right / down), for pointer and auto-acting input. Used instead of
+   * yaw/pitch/gaze when set: the eyes jump there first, the head follows a moment later and part of the way, the eyes
+   * settle back as it arrives (how people turn to look; after Keshin2D Unlimited's input model).
+   */
+  lookX?: number
+  lookY?: number
 }
 
 export const defaultInput = (): InputParams => ({

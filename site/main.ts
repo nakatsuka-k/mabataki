@@ -2,6 +2,7 @@
 import { Player } from '../src/renderer/src/engine/player'
 import type { MotionName } from '../src/renderer/src/engine/animator'
 import type { MbModel } from '../src/renderer/src/engine/types'
+import { AutoActor } from '../src/renderer/src/engine/autoact'
 
 const $ = <T extends Element = HTMLElement>(s: string) => document.querySelector(s) as T | null
 const $$ = <T extends Element = HTMLElement>(s: string) => Array.from(document.querySelectorAll(s)) as T[]
@@ -29,7 +30,7 @@ async function hero(model: MbModel) {
   player.start()
 
   // look at the cursor, wherever it is on the page
-  const target = { yaw: 0, pitch: 0, on: false }
+  const target = { yaw: 0, pitch: 0, on: false, at: 0 }
   window.addEventListener('pointermove', (e) => {
     const r = stage.getBoundingClientRect()
     const cx = r.left + r.width / 2
@@ -37,6 +38,7 @@ async function hero(model: MbModel) {
     target.yaw = clamp((e.clientX - cx) / (window.innerWidth * 0.45), -1, 1)
     target.pitch = clamp((e.clientY - cy) / (window.innerHeight * 0.6), -1, 1)
     target.on = true
+    target.at = performance.now()
   })
   document.addEventListener('pointerleave', () => {
     target.yaw = 0
@@ -44,23 +46,28 @@ async function hero(model: MbModel) {
     target.on = false
   })
 
-  // a little speech now and then, so the lip sync is visible without a microphone
-  let talkUntil = 0
-  let nextTalk = performance.now() + 2500
+  // the cursor: the eyes go first, the head follows (engine look-at); left alone for a while, she acts on her own
+  const actor = new AutoActor(() => model.expressions.map((e) => e.name))
+  let lastT = performance.now()
+  let acting = false
   player.onFrame = () => {
     const now = performance.now()
-    if (now > nextTalk) {
-      talkUntil = now + 1400 + Math.random() * 900
-      nextTalk = talkUntil + 5000 + Math.random() * 5000
+    const dt = Math.min(0.1, (now - lastT) / 1000)
+    lastT = now
+    const idle = !target.on || now - target.at > 6000
+    if (idle && !expr) {
+      if (!acting) actor.reset()
+      acting = true
+      actor.step(dt, player.input, player.animator)
+    } else {
+      if (acting) player.animator?.setExpression(expr)
+      acting = false
+      player.input.lookX = target.yaw
+      player.input.lookY = target.pitch * 0.8
+      player.input.gazeTracked = true
+      player.input.mouth = 0
+      player.input.voice = 0
     }
-    const talking = now < talkUntil
-    player.input.mouth = talking ? clamp(0.5 + 0.5 * Math.sin(now / 70) * Math.sin(now / 173), 0, 1) * 0.9 : 0
-    // the eyes lead, the head follows part of the way
-    player.input.yaw = target.yaw * 0.65
-    player.input.pitch = target.pitch * 0.65
-    player.input.gazeX = target.yaw
-    player.input.gazeY = target.pitch * 0.8
-    player.input.gazeTracked = target.on
   }
 
   const motion = (m: MotionName) => {

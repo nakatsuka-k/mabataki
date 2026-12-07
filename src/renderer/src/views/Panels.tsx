@@ -428,6 +428,24 @@ export function MotionInspector() {
         >
           <i style={{ left: `${xy.x * 100}%`, top: `${xy.y * 100}%` }} />
         </div>
+        {/* the nine directions, to check a model at its turn limits in one click (Keshin2D's 9方向) */}
+        <div className="nine">
+          {[-1, 0, 1].flatMap((py) =>
+            [-1, 0, 1].map((px) => (
+              <button
+                key={`${px},${py}`}
+                className={`btn ${Math.round((xy.x - 0.5) * 2) === px && Math.round((xy.y - 0.5) * 2) === py ? 'on' : ''}`}
+                title={['左上', '上', '右上', '左', '正面', '右', '左下', '下', '右下'][(py + 1) * 3 + px + 1]}
+                onClick={() => {
+                  setXy({ x: 0.5 + px / 2, y: 0.5 + py / 2 })
+                  live.manual = { ...live.manual, yaw: px, pitch: py }
+                }}
+              >
+                {['↖', '↑', '↗', '←', '・', '→', '↙', '↓', '↘'][(py + 1) * 3 + px + 1]}
+              </button>
+            ))
+          )}
+        </div>
       </div>
       <div className="section">
         <h3>頭</h3>
@@ -522,6 +540,7 @@ export function LiveInspector() {
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([])
   const [gate, setGate] = useState(live.voice.gate)
   const [micMouth, setMicMouth] = useState(live.micMouth)
+  const [idleMode, setIdleMode] = useState(live.idleMode)
   const [vowels, setVowels] = useState(live.voice.vowelShapes)
   const [sens, setSens] = useState(1)
   const videoBox = useRef<HTMLDivElement>(null)
@@ -598,6 +617,39 @@ export function LiveInspector() {
             {status?.overlay ? 'オーバーレイ窓を閉じる' : 'デスクトップに透過窓で出す'}
           </button>
         </div>
+      </div>
+      <div className="section">
+        <h3>カメラが無いとき</h3>
+        <div className="seg" style={{ width: '100%' }}>
+          {(
+            [
+              ['mouse', 'マウスを追う'],
+              ['auto', 'おまかせ'],
+              ['off', '動かさない']
+            ] as const
+          ).map(([k, label]) => (
+            <button
+              key={k}
+              className={idleMode === k ? 'on' : ''}
+              style={{ flex: 1, padding: '0 4px', whiteSpace: 'nowrap' }}
+              onClick={() => {
+                live.idleMode = k
+                setIdleMode(k)
+                if (k !== 'auto') player.current?.animator?.setExpression(null)
+                saveSetting({ idleMode: k })
+              }}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        <p className="muted" style={{ fontSize: 11.5, lineHeight: 1.6, margin: '8px 0 0' }}>
+          {idleMode === 'mouse'
+            ? 'デスクトップのマウスカーソルを目で追います。目が先に動き、頭が少し遅れてついてきます。'
+            : idleMode === 'auto'
+              ? '見回したり、表情を変えたり、うなずいたりを自動で続けます。マイクがオンなら口は声で動きます。'
+              : '正面を向いたまま、まばたきと呼吸だけします。'}
+        </p>
       </div>
       <div className="section">
         <h3>

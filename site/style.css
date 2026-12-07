@@ -227,6 +227,7 @@ p {
   position: absolute;
   left: 20px;
   top: 12px;
+  max-width: calc(50% - 70px);
   font: 600 15px/1.4 var(--hand);
   color: var(--pencil);
   pointer-events: none;
