@@ -1,0 +1,227 @@
+// Landing page: the hero runs the real Mabataki engine on the bundled sample model.
+import { Player } from '../src/renderer/src/engine/player'
+import type { MotionName } from '../src/renderer/src/engine/animator'
+import type { MbModel } from '../src/renderer/src/engine/types'
+
+const $ = <T extends Element = HTMLElement>(s: string) => document.querySelector(s) as T | null
+const $$ = <T extends Element = HTMLElement>(s: string) => Array.from(document.querySelectorAll(s)) as T[]
+const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v))
+
+async function loadSample(): Promise<MbModel> {
+  const model = (await (await fetch('/sample/model.json')).json()) as MbModel
+  for (const k of Object.keys(model.images)) model.images[k] = '/sample/' + model.images[k]
+  return model
+}
+
+// ---------- hero stage ----------
+async function hero(model: MbModel) {
+  const stage = $('#stage')!
+  const canvas = $<HTMLCanvasElement>('#stage-canvas')!
+  let player: Player
+  try {
+    player = new Player(canvas, { fit: 0.96, anchor: 'bottom' })
+  } catch {
+    stage.classList.add('nogl')
+    return
+  }
+  player.renderer.background = [0, 0, 0, 0]
+  await player.load(model)
+  player.start()
+
+  // look at the cursor, wherever it is on the page
+  const target = { yaw: 0, pitch: 0 }
+  window.addEventListener('pointermove', (e) => {
+    const r = stage.getBoundingClientRect()
+    const cx = r.left + r.width / 2
+    const cy = r.top + r.height * 0.3
+    target.yaw = clamp((e.clientX - cx) / (window.innerWidth * 0.45), -1, 1)
+    target.pitch = clamp((e.clientY - cy) / (window.innerHeight * 0.6), -1, 1)
+  })
+  document.addEventListener('pointerleave', () => {
+    target.yaw = 0
+    target.pitch = 0
+  })
+
+  // a little speech now and then, so the lip sync is visible without a microphone
+  let talkUntil = 0
+  let nextTalk = performance.now() + 2500
+  const readout = Object.fromEntries($$('[data-r]').map((el) => [el.dataset.r!, el]))
+  player.onFrame = (pose) => {
+    const now = performance.now()
+    if (now > nextTalk) {
+      talkUntil = now + 1400 + Math.random() * 900
+      nextTalk = talkUntil + 5000 + Math.random() * 5000
+    }
+    const talking = now < talkUntil
+    player.input.mouth = talking ? clamp(0.5 + 0.5 * Math.sin(now / 70) * Math.sin(now / 173), 0, 1) * 0.9 : 0
+    player.input.yaw = target.yaw
+    player.input.pitch = target.pitch
+    readout.yaw.textContent = pose.yaw.toFixed(2)
+    readout.pitch.textContent = pose.pitch.toFixed(2)
+    readout.eye.textContent = ((pose.eyeL + pose.eyeR) / 2).toFixed(2)
+    readout.mouth.textContent = pose.mouth.toFixed(2)
+  }
+
+  const motion = (m: MotionName) => {
+    player.trigger(m)
+    if (m === 'hop') $('[data-m="hop"]')?.classList.toggle('on')
+  }
+  let expr: string | null = null
+  const express = (name: string) => {
+    expr = expr === name ? null : name
+    player.animator?.setExpression(expr)
+    $$('[data-x]').forEach((b) => b.classList.toggle('on', b.dataset.x === expr))
+  }
+  stage.addEventListener('click', (e) => {
+    if ((e.target as HTMLElement).closest('button')) return
+    motion('jump')
+  })
+  $$('[data-m]').forEach((b) => b.addEventListener('click', () => motion(b.dataset.m as MotionName)))
+  $$('[data-x]').forEach((b) => b.addEventListener('click', () => express(b.dataset.x!)))
+  window.addEventListener('keydown', (e) => {
+    if (e.metaKey || e.ctrlKey || e.altKey || (e.target as HTMLElement).closest('input, textarea')) return
+    const map: Record<string, MotionName> = { ' ': 'jump', h: 'hop', n: 'nod', t: 'tilt', w: 'wiggle' }
+    const m = map[e.key.toLowerCase()]
+    if (m) {
+      if (e.key === ' ' && window.scrollY > window.innerHeight * 0.6) return
+      e.preventDefault()
+      motion(m)
+    } else if (e.key === '1') express('にっこり')
+    else if (e.key === '2') express('びっくり')
+  })
+
+  // pause when the hero is off screen
+  new IntersectionObserver(([en]) => (player.paused = !en.isIntersecting)).observe(stage)
+}
+
+// ---------- exploded layers ----------
+const ALT = new Set(['eyeClosed', 'mouthHalf', 'mouthOpen', 'expression'])
+
+function explode(model: MbModel) {
+  const host = $('[data-explode]')!
+  const section = $('#layers')!
+  const list = $('[data-layer-list]')!
+  const deck = document.createElement('div')
+  deck.className = 'deck'
+  host.appendChild(deck)
+  const plates = model.layers.map((l, i) => {
+    const p = document.createElement('div')
+    p.className = 'plate'
+    const img = document.createElement('img')
+    img.src = model.images[l.image]
+    img.alt = ''
+    img.loading = 'lazy'
+    const frame = document.createElement('div')
+    frame.className = 'frame'
+    const name = document.createElement('span')
+    name.className = 'name'
+    name.textContent = l.name
+    p.append(frame, img, name)
+    deck.appendChild(p)
+    const li = document.createElement('li')
+    li.innerHTML = `<span>${l.name}</span><span>${String(i + 1).padStart(2, '0')}</span>`
+    list.appendChild(li)
+    return { el: p, img, name, li, layer: l, i }
+  })
+  const n = plates.length
+
+  const layout = () => {
+    const H = host.clientHeight
+    const W = host.clientWidth
+    const s = Math.min(H / model.height, W / model.width) * 0.92
+    const ox = (W - model.width * s) / 2
+    const oy = (H - model.height * s) / 2
+    for (const p of plates) {
+      const r = p.layer.rect
+      Object.assign(p.el.style, { left: `${ox + r.x * s}px`, top: `${oy + r.y * s}px`, width: `${r.w * s}px`, height: `${r.h * s}px` })
+      Object.assign(p.img.style, { left: '0', top: '0', width: `${r.w * s}px`, height: `${r.h * s}px` })
+      Object.assign(p.name.style, { left: `${r.w * s + 8}px`, top: '0' })
+    }
+  }
+
+  let raf = 0
+  const update = () => {
+    raf = 0
+    const r = section.getBoundingClientRect()
+    const total = section.offsetHeight - window.innerHeight
+    const t = total > 0 ? clamp(-r.top / total, 0, 1) : 0.6
+    const p = clamp((t - 0.08) / 0.7, 0, 1)
+    const e = p * p * (3 - 2 * p)
+    host.classList.toggle('open', e > 0.35)
+    deck.style.transform = `rotateX(${e * 52}deg) rotateZ(${-e * 32}deg) scale(${1 - e * 0.18})`
+    for (const pl of plates) {
+      const z = (pl.i - (n - 1) / 2) * 46 * e
+      pl.el.style.transform = `translateZ(${z}px)`
+      // alternates (closed eyes, open mouth, expressions) only appear once the stack is apart
+      pl.el.style.opacity = ALT.has(pl.layer.role) ? String(clamp((e - 0.3) / 0.4, 0, 1)) : '1'
+      pl.li.classList.toggle('lit', e > 0.05 && pl.i <= Math.round(e * (n - 1)))
+    }
+  }
+  const onScroll = () => {
+    if (!raf) raf = requestAnimationFrame(update)
+  }
+  layout()
+  update()
+  window.addEventListener('scroll', onScroll, { passive: true })
+  window.addEventListener('resize', () => {
+    layout()
+    onScroll()
+  })
+}
+
+// ---------- before / after slider ----------
+function compare() {
+  const box = $('[data-compare]')
+  const input = box?.querySelector('input')
+  if (!box || !input) return
+  const set = () => box.style.setProperty('--cut', `${input.value}%`)
+  input.addEventListener('input', set)
+  set()
+}
+
+// ---------- downloads ----------
+async function downloads() {
+  const ua = navigator.userAgent
+  const isWin = /Windows/.test(ua)
+  const isMac = /Macintosh|Mac OS X/.test(ua)
+  let macArch = 'arm64'
+  if (isMac) {
+    try {
+      const gl = document.createElement('canvas').getContext('webgl')
+      const ext = gl?.getExtension('WEBGL_debug_renderer_info')
+      const gpu = ext ? String(gl!.getParameter(ext.UNMASKED_RENDERER_WEBGL)) : ''
+      if (/Intel|AMD|Radeon/i.test(gpu)) macArch = 'x64'
+    } catch {}
+  }
+  const mine = isWin ? 'win-x64-setup.exe' : isMac ? `mac-${macArch}.dmg` : null
+  const note = $('[data-dl-note]')
+  if (note) note.textContent = isWin ? 'Windows 10 / 11 用' : isMac ? (macArch === 'arm64' ? 'Apple シリコンの Mac 用' : 'Intel Mac 用') : 'Mac / Windows 用（スマホでは動きません）'
+  $$<HTMLAnchorElement>('[data-asset]').forEach((a) => a.classList.toggle('me', a.dataset.asset === mine))
+
+  try {
+    const res = await fetch('https://api.github.com/repos/nakatsuka-k/mabataki/releases/latest', { headers: { Accept: 'application/vnd.github+json' } })
+    if (!res.ok) return
+    const rel = (await res.json()) as { tag_name: string; published_at: string; assets: { name: string; browser_download_url: string; size: number }[] }
+    const find = (suffix: string) => rel.assets.find((x) => x.name.endsWith(suffix))
+    $$<HTMLAnchorElement>('[data-asset]').forEach((a) => {
+      const f = find(a.dataset.asset!)
+      if (f) {
+        a.href = f.browser_download_url
+        a.querySelector('.mono')!.textContent += ` · ${Math.round(f.size / 1e6)}MB`
+      }
+    })
+    const primary = $<HTMLAnchorElement>('[data-dl="primary"]')
+    const f = mine ? find(mine) : null
+    if (primary && f) primary.href = f.browser_download_url
+    $$('[data-version]').forEach((el) => (el.textContent = rel.tag_name.replace(/^v/, '')))
+    const meta = $('[data-release-meta]')
+    if (meta) meta.textContent = `${rel.tag_name} · ${new Date(rel.published_at).toLocaleDateString('ja-JP')} 公開`
+  } catch {}
+}
+
+compare()
+downloads()
+loadSample().then((m) => {
+  hero(m)
+  explode(m)
+})

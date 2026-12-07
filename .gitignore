@@ -5,3 +5,4 @@ release/
 src/renderer/public/mediapipe/
 .DS_Store
 *.log
+site/dist/

@@ -9,7 +9,18 @@ permissions:
   contents: write
 
 jobs:
+  # one job creates the release so the parallel builds never race to create it
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - run: gh release view "$TAG" -R "$REPO" >/dev/null 2>&1 || gh release create "$TAG" -R "$REPO" --title "$TAG" --generate-notes
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+
   build:
+    needs: release
     strategy:
       fail-fast: false
       matrix:
