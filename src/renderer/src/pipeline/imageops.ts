@@ -458,3 +458,268 @@ export function findShift(a: Img, b: Img, range = 10): { dx: number; dy: number 
   // b shifted by -d aligns with a
   return { dx: -best.dx * s, dy: -best.dy * s }
 }
+
+// ---------------------------------------------------------------------------
+// Edge-quality helpers (matting, contour smoothing, lineart-aware region growing)
+// ---------------------------------------------------------------------------
+
+/** Approximate Gaussian blur (three box passes) on a float field. */
+export function gaussField(f: Float32Array, w: number, h: number, sigma: number): Float32Array {
+  if (sigma <= 0) return f.slice()
+  // box radius for 3 passes ~ sigma
+  const r = Math.max(1, Math.round(Math.sqrt((12 * sigma * sigma) / 3 + 1) / 2 - 0.5))
+  return blurField(blurField(blurField(f, w, h, r), w, h, r), w, h, r)
+}
+
+/**
+ * Anti-aliased alpha from a binary mask: blurs the mask and re-sharpens it around the 0.5 level set.
+ * This removes the 1px staircase of pixel masks while keeping a crisp (~1.5px) edge.
+ */
+export function smoothAlpha(m: Mask, w: number, h: number, sigma = 0.9, sharp = 2.2): Float32Array {
+  const f = new Float32Array(w * h)
+  for (let i = 0; i < f.length; i++) f[i] = m[i] ? 1 : 0
+  const b = gaussField(f, w, h, sigma)
+  for (let i = 0; i < b.length; i++) b[i] = Math.min(1, Math.max(0, (b[i] - 0.5) * sharp + 0.5))
+  return b
+}
+
+export function lumaAt(img: Img, i: number) {
+  const j = i * 4
+  return img.data[j] * 0.299 + img.data[j + 1] * 0.587 + img.data[j + 2] * 0.114
+}
+
+/** Pixels whose (2r+1)^2 neighbourhood contains more than one label. */
+export function labelBoundary(lab: Uint8Array, w: number, h: number, r: number): Mask {
+  const edge = new Uint8Array(w * h)
+  for (let y = 0; y < h; y++)
+    for (let x = 0; x < w; x++) {
+      const i = y * w + x
+      const v = lab[i]
+      if ((x < w - 1 && lab[i + 1] !== v) || (y < h - 1 && lab[i + w] !== v)) {
+        edge[i] = 1
+        if (x < w - 1) edge[i + 1] = 1
+        if (y < h - 1) edge[i + w] = 1
+      }
+    }
+  return r > 0 ? dilate(edge, w, h, r) : edge
+}
+
+/** Minimal binary min-heap of (key, a, b) triples stored in parallel typed arrays. */
+class Heap {
+  k = new Float32Array(1024)
+  a = new Int32Array(1024)
+  b = new Int32Array(1024)
+  size = 0
+  push(key: number, a: number, b: number) {
+    if (this.size === this.k.length) {
+      const grow = <T extends Float32Array | Int32Array>(x: T, C: new (n: number) => T) => {
+        const y = new C(x.length * 2)
+        y.set(x)
+        return y
+      }
+      this.k = grow(this.k, Float32Array)
+      this.a = grow(this.a, Int32Array)
+      this.b = grow(this.b, Int32Array)
+    }
+    let i = this.size++
+    while (i > 0) {
+      const p = (i - 1) >> 1
+      if (this.k[p] <= key) break
+      this.k[i] = this.k[p]
+      this.a[i] = this.a[p]
+      this.b[i] = this.b[p]
+      i = p
+    }
+    this.k[i] = key
+    this.a[i] = a
+    this.b[i] = b
+  }
+  /** Pops the minimum into out[0..2]; returns false when empty. */
+  pop(out: [number, number, number]) {
+    if (!this.size) return false
+    out[0] = this.k[0]
+    out[1] = this.a[0]
+    out[2] = this.b[0]
+    const n = --this.size
+    if (n === 0) return true
+    const key = this.k[n]
+    const a = this.a[n]
+    const b = this.b[n]
+    let i = 0
+    for (;;) {
+      let c = 2 * i + 1
+      if (c >= n) break
+      if (c + 1 < n && this.k[c + 1] < this.k[c]) c++
+      if (this.k[c] >= key) break
+      this.k[i] = this.k[c]
+      this.a[i] = this.a[c]
+      this.b[i] = this.b[c]
+      i = c
+    }
+    this.k[i] = key
+    this.a[i] = a
+    this.b[i] = b
+    return true
+  }
+}
+
+/**
+ * Seeded geodesic region growing: every pixel with lab === free goes to the label it can reach most cheaply.
+ * Step cost = 1 (distance) + colour change along the path + colour distance to the label's mean, so borders settle on
+ * colour edges / lineart while long thin leaks (a zipper, a drawstring) are penalised by their length.
+ * Dark lineart pixels are cheapest for the label with the highest `prio` (the occluder owns its outline).
+ */
+export function growRegions(img: Img, lab: Uint8Array, free: number, prio: Record<number, number>, lineThr = 70) {
+  const { w, h } = img
+  const n = w * h
+  const sum = new Float64Array(256 * 3)
+  const cnt = new Float64Array(256)
+  for (let i = 0; i < n; i++) {
+    const v = lab[i]
+    if (v === free) continue
+    const j = i * 4
+    sum[v * 3] += img.data[j]
+    sum[v * 3 + 1] += img.data[j + 1]
+    sum[v * 3 + 2] += img.data[j + 2]
+    cnt[v]++
+  }
+  const mean = new Float32Array(256 * 3)
+  for (let v = 0; v < 256; v++) if (cnt[v]) for (let k = 0; k < 3; k++) mean[v * 3 + k] = sum[v * 3 + k] / cnt[v]
+  let maxP = 0
+  for (const k in prio) maxP = Math.max(maxP, prio[k])
+  const step = (p: number, q: number, v: number) => {
+    const jp = p * 4
+    const jq = q * 4
+    const r = img.data[jp]
+    const g = img.data[jp + 1]
+    const b = img.data[jp + 2]
+    if (r * 0.299 + g * 0.587 + b * 0.114 < lineThr) return 1 + (maxP - (prio[v] ?? 0)) * 3
+    const dl = (Math.abs(r - img.data[jq]) + Math.abs(g - img.data[jq + 1]) + Math.abs(b - img.data[jq + 2])) / 3
+    const dm = (Math.abs(r - mean[v * 3]) + Math.abs(g - mean[v * 3 + 1]) + Math.abs(b - mean[v * 3 + 2])) / 3
+    return 1 + dl * 0.12 + dm * 0.04
+  }
+  const heap = new Heap()
+  const acc = new Float32Array(n)
+  for (let i = 0; i < n; i++) {
+    if (lab[i] !== free) continue
+    const x = i % w
+    const y = (i / w) | 0
+    if (x > 0 && lab[i - 1] !== free) heap.push(step(i, i - 1, lab[i - 1]), i, lab[i - 1])
+    if (x < w - 1 && lab[i + 1] !== free) heap.push(step(i, i + 1, lab[i + 1]), i, lab[i + 1])
+    if (y > 0 && lab[i - w] !== free) heap.push(step(i, i - w, lab[i - w]), i, lab[i - w])
+    if (y < h - 1 && lab[i + w] !== free) heap.push(step(i, i + w, lab[i + w]), i, lab[i + w])
+  }
+  const t: [number, number, number] = [0, 0, 0]
+  while (heap.pop(t)) {
+    const [c, p, v] = t
+    if (lab[p] !== free) continue
+    lab[p] = v
+    acc[p] = c
+    const x = p % w
+    const y = (p / w) | 0
+    if (x > 0 && lab[p - 1] === free) heap.push(c + step(p - 1, p, v), p - 1, v)
+    if (x < w - 1 && lab[p + 1] === free) heap.push(c + step(p + 1, p, v), p + 1, v)
+    if (y > 0 && lab[p - w] === free) heap.push(c + step(p - w, p, v), p - w, v)
+    if (y < h - 1 && lab[p + w] === free) heap.push(c + step(p + w, p, v), p + w, v)
+  }
+  return lab
+}
+
+/**
+ * Soft alpha + decontaminated colour for a character drawn on a (roughly) known background.
+ * Trimap: sure-fg / sure-bg from `fg` with an unknown band of `band` px on both sides.
+ * B = smooth extrapolation of the sure background. For each band pixel the foreground sample F is the nearby
+ * fg pixel that differs most from B (on lineart silhouettes that is the outline itself), in the spirit of
+ * shared-sampling matting (Gastal & Oliveira 2010). alpha = projection of (I - B) on (F - B). Pixels lying behind
+ * their sample (further inside than the outline) stay opaque, so highlights next to an outline never go translucent.
+ * Where F ~ B (white clothes on white paper) it falls back to the anti-aliased label edge.
+ */
+export function matte(img: Img, fg: Mask, band = 3): { alpha: Float32Array; color: Img } {
+  const { w, h } = img
+  const n = w * h
+  const dIn = distanceFrom(sub(new Uint8Array(n).fill(1), fg), w, h)
+  const dOut = distanceFrom(fg, w, h)
+  const sureB = new Uint8Array(n)
+  for (let i = 0; i < n; i++) if (!fg[i] && dOut[i] > band) sureB[i] = 1
+  const all = new Uint8Array(n).fill(1)
+  const B = cloneImg(img)
+  pushPull(B, sureB, all)
+  const lab = smoothAlpha(fg, w, h, 0.8, 2)
+  const alpha = new Float32Array(n)
+  const color = cloneImg(img)
+  const R = band + 1
+  const D = img.data
+  for (let i = 0; i < n; i++) {
+    const j = i * 4
+    if (fg[i] && dIn[i] > band) {
+      alpha[i] = 1
+      continue
+    }
+    if (sureB[i]) continue
+    const x = i % w
+    const y = (i / w) | 0
+    // best foreground sample: the fg pixel in a small window that is most different from the background here
+    let best = -1
+    let bestD = -1
+    for (let yy = Math.max(0, y - R); yy <= Math.min(h - 1, y + R); yy++)
+      for (let xx = Math.max(0, x - R); xx <= Math.min(w - 1, x + R); xx++) {
+        const q = yy * w + xx
+        if (!fg[q]) continue
+        const k = q * 4
+        const d = Math.abs(D[k] - B.data[j]) + Math.abs(D[k + 1] - B.data[j + 1]) + Math.abs(D[k + 2] - B.data[j + 2])
+        // prefer closer samples on ties
+        const score = d - ((xx - x) ** 2 + (yy - y) ** 2) * 0.5
+        if (score > bestD) {
+          bestD = score
+          best = q
+        }
+      }
+    if (best < 0) continue
+    if (fg[i] && dIn[i] > dIn[best] + 0.5) {
+      alpha[i] = 1
+      continue
+    }
+    const k = best * 4
+    let num = 0
+    let den = 0
+    for (let c = 0; c < 3; c++) {
+      const fb = D[k + c] - B.data[j + c]
+      num += (D[j + c] - B.data[j + c]) * fb
+      den += fb * fb
+    }
+    const sep = Math.sqrt(den / 3)
+    const conf = Math.min(1, Math.max(0, (sep - 18) / 40))
+    const ap = den > 1 ? Math.min(1, Math.max(0, num / den)) : lab[i]
+    let a = conf * ap + (1 - conf) * lab[i]
+    if (!fg[i]) {
+      if (dOut[i] > band - 0.5) a = Math.min(a, lab[i])
+      // faint noise on the paper side would leave dark specks after un-blending
+      a = Math.max(0, (a - 0.1) / 0.9)
+    }
+    if (a < 0.02) a = 0
+    if (a > 0.985) a = 1
+    alpha[i] = a
+    if (a > 0 && a < 1) {
+      const t = Math.min(1, Math.max(0, (a - 0.08) / 0.5))
+      for (let c = 0; c < 3; c++) {
+        const un = (D[j + c] - (1 - a) * B.data[j + c]) / a
+        color.data[j + c] = Math.min(255, Math.max(0, t * un + (1 - t) * D[k + c]))
+      }
+    }
+  }
+  return { alpha, color }
+}
+
+/** Fills `fill` pixels from `known` neighbours (push-pull), returning a new image; alpha untouched. */
+export function inpaintCopy(img: Img, known: Mask, fill: Mask): Img {
+  const out = cloneImg(img)
+  if (count(known) > 0) pushPull(out, known, fill)
+  return out
+}
+
+/** Cutout with a float alpha (0..1) multiplied with src alpha. */
+export function cutoutF(src: Img, alpha: Float32Array, pad = 2) {
+  const a8 = new Uint8Array(alpha.length)
+  for (let i = 0; i < alpha.length; i++) a8[i] = Math.round(Math.min(1, Math.max(0, alpha[i])) * 255)
+  return cutout(src, a8, pad)
+}

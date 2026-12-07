@@ -15,6 +15,8 @@ export const live = {
   lastSend: 0
 }
 
+;(window as unknown as { __mabataki: object }).__mabataki = { ...(window as unknown as { __mabataki: object }).__mabataki, live }
+
 export async function setCamera(on: boolean) {
   const s = useApp.getState()
   if (on) {

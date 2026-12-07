@@ -56,6 +56,8 @@ interface State {
 }
 
 export const player: { current: Player | null } = { current: null }
+// handle for scripted visual checks (MABATAKI_SHOT) and devtools
+;(window as unknown as { __mabataki: unknown }).__mabataki = { player }
 
 export const useApp = create<State>((set, get) => ({
   view: 'home',
