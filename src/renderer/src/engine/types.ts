@@ -55,7 +55,18 @@ export interface MbLayer {
   depth: number
   visible: boolean
   opacity: number
-  /** Optional hair physics. */
+  /**
+   * One hair lock drawn as its own layer (the Live2D way: a lock per part, swung as a pendulum). The lock keeps its
+   * shape: it moves rigidly with the head and bends along its axis without stretching. Takes over from `physics`.
+   */
+  clump?: {
+    root: Vec2
+    tip: Vec2
+    kind: 'bangs' | 'side' | 'back' | 'base'
+    /** stiffness multiplier so neighbouring locks drift out of phase */
+    k?: number
+  }
+  /** Optional hair physics (older models: chains deforming one big hair layer). */
   physics?: {
     chains: PhysicsChain[]
     stiffness: number // 0..1

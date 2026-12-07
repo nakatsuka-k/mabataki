@@ -307,7 +307,7 @@ function strandChains(m: Mask, w: number, h: number, rootAt: (x: number, top: nu
     if (worst < 0 || (wp >= prom && peaks.length <= maxN)) break
     peaks.splice(worst, 1)
   }
-  const chains: { root: { x: number; y: number }; length: number; anchorX: number; width: number; k: number }[] = []
+  const chains: { root: { x: number; y: number }; length: number; anchorX: number; width: number; k: number; lx: number; rx: number; tipY: number }[] = []
   peaks.forEach((px, i) => {
     let x0 = px
     while (x0 > 0 && b[x0 - 1] >= 0) x0--
@@ -320,9 +320,199 @@ function strandChains(m: Mask, w: number, h: number, rootAt: (x: number, top: nu
     if (len < prom * 2) return
     // deterministic stiffness spread 0.8..1.2 so neighbours drift out of phase
     const k = 0.9 + 0.2 * (((px * 2654435761) >>> 0) % 1000) / 1000
-    chains.push({ root: { x: px, y: rootY }, length: len, anchorX: px, width: Math.max(8, (rx - lx) * 0.45), k })
+    chains.push({ root: { x: px, y: rootY }, length: len, anchorX: px, width: Math.max(8, (rx - lx) * 0.45), k, lx, rx, tipY: b[px] })
   })
   return chains
+}
+
+type Lock = ReturnType<typeof strandChains>[number]
+
+function lineStats(img: Img, m: Mask) {
+  let sum = 0
+  let cnt = 0
+  for (let i = 0; i < m.length; i++)
+    if (m[i]) {
+      const j = i * 4
+      sum += img.data[j] * 0.3 + img.data[j + 1] * 0.59 + img.data[j + 2] * 0.11
+      cnt++
+    }
+  const mean = cnt ? sum / cnt : 128
+  let nl = 0
+  for (let i = 0; i < m.length; i++) {
+    const j = i * 4
+    if (m[i] && img.data[j] * 0.3 + img.data[j + 1] * 0.59 + img.data[j + 2] * 0.11 < mean * 0.5) nl++
+  }
+  return { mean, cnt, nl }
+}
+
+
+/**
+ * Cuts a drawn hair part into one image per lock, in two stages, both geodesic floods in which crossing a drawn line
+ * between strands sideways is expensive (so cuts run along the artist's lines where there are lines):
+ *  1. zones — the bangs over the face and the locks beside it on each side grow from their own areas;
+ *  2. locks — inside each zone, every lock grows up from its tip (climbing is cheap, going down past a tip dear).
+ * The pixels of a separating line go to both neighbours, so at rest the stack is exactly the drawing. Also returns a
+ * still "base" (the upper, opaque part of the hair) that sits under the locks: when two locks swing apart, hair shows
+ * in the gap, not a hole — the inner hair Live2D models keep under their swinging parts.
+ */
+function splitLocks(
+  img: Img,
+  locks0: Lock[],
+  w: number,
+  h: number,
+  zones?: { seed: (x: number, y: number) => number }
+): { parts: { img: Img; lock: Lock; zone: number }[]; base: Img } {
+  const n = w * h
+  let locks = locks0
+  const m = alphaMask(img, 24)
+  const st = lineStats(img, m)
+  const useLines = st.mean > 70 && st.nl < st.cnt * 0.3
+  const lum = new Float32Array(n)
+  for (let i = 0; i < n; i++) {
+    const j = i * 4
+    lum[i] = img.data[j] * 0.3 + img.data[j + 1] * 0.59 + img.data[j + 2] * 0.11
+  }
+  const isLine = (i: number) => useLines && lum[i] < st.mean * 0.55
+  // Dial's algorithm: integer step costs, a ring of buckets
+  const flood = (owner: Int16Array, allow: (i: number) => boolean, climb: boolean) => {
+    const dist = new Int32Array(n).fill(0x7fffffff)
+    const RING = 512
+    const buckets: number[][] = Array.from({ length: RING }, () => [])
+    let pending = 0
+    const push = (d: number, i: number, l: number) => {
+      if (d >= dist[i]) return
+      dist[i] = d
+      owner[i] = l
+      buckets[d % RING].push(i)
+      pending++
+    }
+    for (let i = 0; i < n; i++) if (owner[i] >= 0) push(0, i, owner[i])
+    for (let d = 0; pending > 0; d++) {
+      const bk = buckets[d % RING]
+      while (bk.length) {
+        const i = bk.pop()!
+        pending--
+        if (dist[i] !== d) continue
+        const l = owner[i]
+        const x = i % w
+        const j = i * 4
+        for (let e = 0; e < 4; e++) {
+          const q = e === 0 ? (x > 0 ? i - 1 : -1) : e === 1 ? (x < w - 1 ? i + 1 : -1) : e === 2 ? (i >= w ? i - w : -1) : i + w < n ? i + w : -1
+          if (q < 0 || !m[q] || !allow(q)) continue
+          const k = q * 4
+          const dc = Math.abs(img.data[j] - img.data[k]) + Math.abs(img.data[j + 1] - img.data[k + 1]) + Math.abs(img.data[j + 2] - img.data[k + 2])
+          // lines between strands run lengthwise: crossing one sideways is dear, stepping over a crosswise line is not
+          const base = climb ? (e < 2 ? 18 : e === 2 ? 5 : 30) : e < 2 ? 18 : 6
+          push(d + base + (isLine(q) ? (e < 2 ? 300 : 40) : 0) + Math.min(150, Math.round(dc * 0.2)), q, l)
+        }
+      }
+    }
+  }
+  // stage 1: zones
+  const zone = new Int16Array(n).fill(-1)
+  if (zones) {
+    for (let i = 0; i < n; i++) if (m[i] && !isLine(i)) zone[i] = zones.seed(i % w, (i / w) | 0)
+    flood(zone, () => true, false)
+  } else for (let i = 0; i < n; i++) if (m[i]) zone[i] = 0
+  // a lock belongs to the zone its tip hangs in
+  const tipArea = (c: Lock, f: (i: number) => void) => {
+    const len = Math.max(20, c.tipY - c.root.y)
+    const half = Math.max(2, (c.rx - c.lx) * 0.3)
+    for (let y = Math.round(c.tipY - len * 0.2); y <= Math.round(c.tipY); y++)
+      for (let x = Math.round(c.anchorX - half); x <= Math.round(c.anchorX + half); x++) {
+        if (x < 0 || y < 0 || x >= w || y >= h) continue
+        const i = y * w + x
+        if (m[i] && !isLine(i)) f(i)
+      }
+  }
+  let lockZone = locks.map((c) => {
+    const votes = new Map<number, number>()
+    tipArea(c, (i) => zone[i] >= 0 && votes.set(zone[i], (votes.get(zone[i]) ?? 0) + 1))
+    return [...votes.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? 0
+  })
+  // without lines between strands a lock can only be cut straight, and a straight cut opens when the pieces swing:
+  // then each zone is one lock (the longest one's axis)
+  if (!useLines) {
+    const keep: Lock[] = []
+    const kz: number[] = []
+    for (const z of new Set(lockZone)) {
+      const mine = locks.filter((_, i) => lockZone[i] === z)
+      const longest = mine.reduce((a, c) => (c.tipY - c.root.y > a.tipY - a.root.y ? c : a))
+      keep.push({ ...longest, lx: Math.min(...mine.map((c) => c.lx)), rx: Math.max(...mine.map((c) => c.rx)) })
+      kz.push(z)
+    }
+    locks = keep
+    lockZone = kz
+  }
+  // stage 2: locks inside each zone, grown from their tips
+  const owner = new Int16Array(n).fill(-1)
+  locks.forEach((c, li) => {
+    const len = Math.max(20, c.tipY - c.root.y)
+    const half = Math.max(2, (c.rx - c.lx) * 0.3)
+    for (let y = Math.round(c.tipY - len * 0.2); y <= Math.round(c.tipY); y++)
+      for (let x = Math.round(c.anchorX - half); x <= Math.round(c.anchorX + half); x++) {
+        if (x < 0 || y < 0 || x >= w || y >= h) continue
+        const i = y * w + x
+        if (m[i] && !isLine(i) && zone[i] === lockZone[li]) owner[i] = li
+      }
+  })
+  flood(owner, () => true, true)
+  // the zone wins: a pixel in a zone belongs to that zone's nearest lock (a zone without locks keeps the flood's)
+  for (let i = 0; i < n; i++) {
+    const o = owner[i]
+    const z = zone[i]
+    if (o < 0 || z < 0 || lockZone[o] === z) continue
+    const x = i % w
+    let best = -1
+    let bd = Infinity
+    locks.forEach((c, li) => {
+      if (lockZone[li] !== z) return
+      const d = Math.abs(x - c.anchorX)
+      if (d < bd) (bd = d), (best = li)
+    })
+    if (best >= 0) owner[i] = best
+  }
+  // the faint rim outside the mask belongs only to the lock right beside it (shared, it would stay behind as a thin
+  // ghost outline when that lock swings away)
+  for (let pass = 0; pass < 4; pass++) {
+    const prev = owner.slice()
+    for (let y = 1; y < h - 1; y++)
+      for (let x = 1; x < w - 1; x++) {
+        const i = y * w + x
+        if (prev[i] >= 0 || !img.data[i * 4 + 3]) continue
+        const o = prev[i - 1] >= 0 ? prev[i - 1] : prev[i + 1] >= 0 ? prev[i + 1] : prev[i - w] >= 0 ? prev[i - w] : prev[i + w]
+        if (o >= 0) owner[i] = o
+      }
+  }
+  const imgs = locks.map((_, li) => {
+    const mine = new Uint8Array(n)
+    for (let i = 0; i < n; i++) if (owner[i] === li) mine[i] = 1
+    const near = dilate(mine, w, h, 2)
+    const out = makeImg(w, h)
+    for (let i = 0; i < n; i++) {
+      if (!img.data[i * 4 + 3]) continue
+      // the soft silhouette rim (outside the mask) and line pixels along the cut belong to the lock beside them
+      const take = mine[i] || (near[i] && m[i] && (!useLines || isLine(i)))
+      if (take) out.data.set(img.data.subarray(i * 4, i * 4 + 4), i * 4)
+    }
+    return out
+  })
+  // still base: opaque interior of the upper part of each lock (fading out half way down), so gaps fill with hair
+  // but no second set of tips is left behind
+  const inner = erode(alphaMask(img, 250), w, h, 1)
+  const base = makeImg(w, h)
+  for (let i = 0; i < n; i++) {
+    if (!inner[i] || owner[i] < 0) continue
+    const c = locks[owner[i]]
+    const y = (i / w) | 0
+    const len = Math.max(20, c.tipY - c.root.y)
+    const t = (y - c.root.y) / len
+    const a = t < 0.4 ? 1 : t > 0.65 ? 0 : 1 - (t - 0.4) / 0.25
+    if (a <= 0) continue
+    base.data.set(img.data.subarray(i * 4, i * 4 + 3), i * 4)
+    base.data[i * 4 + 3] = Math.round(255 * a)
+  }
+  return { parts: imgs.map((img, i) => ({ img, lock: locks[i], zone: lockZone[i] })), base }
 }
 
 function registerPartmap(original: Img, pm: Img): Img {
@@ -546,8 +736,10 @@ export async function buildFromParts(input: PartsInput, progress: Progress = () 
               }
             if (xl < 0) continue
             // continuous with the crown rule: a margin inside at the temples, flush around the chin, then outward
-            const t = Math.min(1, Math.max(0, (y - yCrown) / (yEnd - yCrown)))
-            const allow = -margin + margin * 8 * t * t * (3 - 2 * t)
+            // well inside the front hair down to the chin (front and back hair move a little apart on a turn, and
+            // the back hair's edge must never peek out as a second outline), then outward
+            const t = Math.min(1, Math.max(0, (y - chinY) / (yEnd - chinY)))
+            const allow = -margin * 1.5 + margin * 8.5 * t * t * (3 - 2 * t)
             for (let x = 0; x < w; x++) if (x < xl - allow || x > xr + allow) z[y * w + x] = 0
           }
         }
@@ -674,23 +866,15 @@ export async function buildFromParts(input: PartsInput, progress: Progress = () 
       hairBottom = Math.max(hairBottom, bb.y + bb.h)
       const s = side(m)
       const len = Math.max(lowerH, bb.y + bb.h - eyeLine)
-      // strand chains when the outline shows separate locks, else the two-sided swing
-      const sc = strandChains(m, w, h, () => eyeLine, Math.max(8, faceW * 0.05))
-      const l = make('後ろ髪', 'hairBack', back, -0.3, {
-        physics: {
-          chains:
-            sc.length >= 2
-              ? sc
-              : [
-                  { root: { x: faceCx - faceW * 0.4, y: eyeLine }, length: len, anchorX: s.lx },
-                  { root: { x: faceCx + faceW * 0.4, y: eyeLine }, length: len, anchorX: s.rx }
-                ],
-          stiffness: 0.5,
-          damping: 0.5,
-          amount: 1
-        }
-      })
-      if (l) out.push(l)
+      // the back hair is one big lock: it sits mostly behind the body, so it sways as a whole (cut into strips it
+      // would open straight seams); the locks people watch swing are the front ones
+      void s
+      {
+        const l = make('後ろ髪', 'hairBack', back, -0.05, {
+          clump: { root: { x: faceCx, y: eyeLine }, tip: { x: faceCx, y: eyeLine + len }, kind: 'back' }
+        })
+        if (l) out.push(l)
+      }
     }
   }
   // the front hair must close over the crown: a gap there shows a bald patch or back hair through the parting
@@ -773,31 +957,46 @@ export async function buildFromParts(input: PartsInput, progress: Progress = () 
     if (bb && count(m) > n * 0.001) {
       hairBottom = Math.max(hairBottom, bb.y + bb.h)
       const s = side(m)
-      const bangsCut = eyeLine + lowerH * 0.4
-      const bangsLen = Math.max(20, Math.min(bb.y + bb.h, bangsCut) - bb.y)
-      let chains: { root: { x: number; y: number }; length: number; anchorX: number; width?: number; k?: number }[] = [
-        { root: { x: faceCx, y: bb.y }, length: bangsLen, anchorX: faceCx }
-      ]
-      const sideLen = Math.max(lowerH, bb.y + bb.h - eyeLine)
-      if (s.ln > n * 0.0005) chains.push({ root: { x: faceCx - faceW * 0.45, y: eyeLine }, length: sideLen, anchorX: s.lx })
-      if (s.rn > n * 0.0005) chains.push({ root: { x: faceCx + faceW * 0.45, y: eyeLine }, length: sideLen, anchorX: s.rx })
-      // per-lock chains: the crown stays put, each bang and side lock swings from its own root (hairline over the
-      // forehead, the temple for locks beside the face)
-      const sc = strandChains(
-        m,
-        w,
-        h,
-        (x) => {
-          const t = Math.min(1, Math.max(0, (Math.abs(x - faceCx) - faceW * 0.25) / (faceW * 0.25)))
-          return eyeLine - lowerH * (0.85 - 0.45 * t)
-        },
-        Math.max(5, faceW * 0.035)
-      )
-      if (sc.length >= 2) chains = sc
-      const l = make('前髪', 'hairFront', front, 0.5, {
-        physics: { chains, stiffness: 0.75, damping: 0.6, amount: chains.length > 3 ? 0.8 : chains.length > 1 ? 0.7 : 0.45 }
-      })
-      if (l) out.push(l)
+      // bangs and side locks as separate layers, the Live2D way: a few big locks, each swinging from its own root
+      // (the hairline over the forehead, the temple for the locks beside the face)
+      void s
+      const rootAt = (x: number) => {
+        const t = Math.min(1, Math.max(0, (Math.abs(x - faceCx) - faceW * 0.25) / (faceW * 0.25)))
+        return eyeLine - lowerH * (0.85 - 0.45 * t)
+      }
+      const sc = strandChains(m, w, h, rootAt, Math.max(8, faceW * 0.05), 8)
+      if (sc.length >= 2) {
+        // zones: the bangs grow from the middle of the face, the locks beside it from well outside the cheeks
+        const { parts: locks, base } = splitLocks(front, sc, w, h, {
+          seed: (x, y) => {
+            const d = Math.abs(x - faceCx)
+            if (d < faceW * 0.45 && y > eyeLine - lowerH * 0.7 && y < eyeLine - lowerH * 0.1) return 0
+            if (d > faceW * 0.8 && y > eyeLine - lowerH * 0.9) return x < faceCx ? 1 : 2
+            return -1
+          }
+        })
+        const bl = make('前髪（土台）', 'hairFront', base, 0.3, {
+          clump: { root: { x: faceCx, y: rootAt(faceCx) }, tip: { x: faceCx, y: bb.y + bb.h }, kind: 'base' }
+        })
+        if (bl) out.push(bl)
+        // side locks first, then the bangs from the outside in (the centre bang ends on top)
+        const order = locks.map((p, i) => ({ p, i, d: Math.abs(p.lock.anchorX - faceCx) })).sort((a, b) => b.d - a.d)
+        for (const { p, i } of order) {
+          const kind = p.zone === 0 ? 'bangs' : 'side'
+          // side locks hang from the temples; one depth for every front lock (their crown parts are rigid and
+          // must not slide against each other)
+          const root = kind === 'side' ? { x: p.lock.anchorX, y: rootAt(p.lock.anchorX) } : p.lock.root
+          const l = make(kind === 'side' ? `横髪 ${i + 1}` : `前髪 ${i + 1}`, 'hairFront', p.img, 0.3, {
+            clump: { root, tip: { x: p.lock.anchorX, y: p.lock.tipY }, kind, k: p.lock.k }
+          })
+          if (l) out.push(l)
+        }
+      } else {
+        const l = make('前髪', 'hairFront', front, 0.3, {
+          clump: { root: { x: faceCx, y: rootAt(faceCx) }, tip: { x: faceCx, y: bb.y + bb.h }, kind: 'bangs' }
+        })
+        if (l) out.push(l)
+      }
     }
   } else notes.push('no-bangs')
 

@@ -21,6 +21,8 @@ export interface Pose {
   expressions: Record<string, number>
   /** Per physics layer: per chain: displacement of 3 nodes (world px). */
   hair: Record<string, Vec2[][]>
+  /** Per hair-lock layer: [root swing angle, tip swing angle] in radians (> 0 = tip swings to the viewer's left). */
+  clumps?: Record<string, [number, number]>
 }
 
 interface Spring2 {
@@ -75,6 +77,8 @@ export class Animator {
   private blinkDouble = false
   private springs = new Map<string, Spring2[]>()
   private prevRoot = new Map<string, Vec2[]>()
+  // hair locks: angle, angular velocity, tip angle, tip velocity, last root position and velocity
+  private locks = new Map<string, { a: number; v: number; a2: number; v2: number; px: number; py: number; vx: number; vy: number; seen: boolean }>()
   private voiceWasQuiet = true
   private quietTime = 0
   private smoothed = { yaw: 0, pitch: 0, roll: 0, mouth: 0, mouthWide: 0, eyeL: 1, eyeR: 1, bodyX: 0, gazeX: 0, gazeY: 0 }
@@ -95,6 +99,7 @@ export class Animator {
   resetPhysics() {
     this.springs.clear()
     this.prevRoot.clear()
+    this.locks.clear()
     for (const l of this.model.layers) {
       if (!l.physics) continue
       this.springs.set(
@@ -319,14 +324,67 @@ export class Animator {
       lift: this.lift,
       squash,
       expressions: { ...this.expr },
-      hair: {}
+      hair: {},
+      clumps: {}
     }
     this.stepHair(dt, pose)
+    this.stepLocks(dt, pose)
     return pose
   }
 
   /** Root positions of chains after body/head transforms; supplied by the deformer. */
   rootResolver: ((layer: MbLayer, p: Vec2, pose: Pose) => Vec2) | null = null
+
+  /**
+   * Hair locks as two-stage pendulums (root swing + a lagging tip), driven by how the lock's root accelerates and by
+   * gravity when the head tilts. Angles, not point offsets, so a lock never stretches or wobbles like rubber.
+   */
+  private stepLocks(dt: number, pose: Pose) {
+    if (!this.rootResolver) return
+    const rig = this.model.rig
+    const H = this.model.height
+    for (const l of this.model.layers) {
+      const c = l.clump
+      if (!c || c.kind === 'base') continue
+      let s = this.locks.get(l.id)
+      if (!s) {
+        s = { a: 0, v: 0, a2: 0, v2: 0, px: 0, py: 0, vx: 0, vy: 0, seen: false }
+        this.locks.set(l.id, s)
+      }
+      const root = this.rootResolver(l, c.root, pose)
+      const len = Math.max(30, Math.hypot(c.tip.x - c.root.x, c.tip.y - c.root.y))
+      let ax = 0
+      if (s.seen && dt > 0) {
+        const vx = (root.x - s.px) / dt
+        ax = clamp((vx - s.vx) / dt, -H * 40, H * 40)
+        s.vx = vx
+      }
+      s.px = root.x
+      s.py = root.y
+      s.seen = true
+      // longer locks are slower; bangs are short and springy, long back hair heavy (about 0.9 .. 2.6 Hz)
+      const f = clamp(1.25 * Math.sqrt((H * 0.25) / len), 0.9, 2.6) * (0.6 + 0.8 * rig.hair.stiffness) * (c.k ?? 1)
+      const k = (2 * Math.PI * f) ** 2
+      const zeta = 0.32 + 0.5 * clamp(rig.hair.damping, 0, 1) // one visible overshoot, settles within a second
+      const amt = rig.hair.amount * (c.kind === 'bangs' ? 0.55 : c.kind === 'side' ? 0.9 : 1)
+      // hanging straight down while the head tilts means swinging against the tilt (bangs hardly hang)
+      const hang = c.kind === 'bangs' ? 0.15 : c.kind === 'side' ? 0.55 : 0.75
+      const target = -pose.roll * hang
+      const wind = rig.hair.wind * 0.025 * noise1(this.time * 0.5 + c.root.x * 0.01, 7)
+      const sdt = Math.min(dt, 1 / 30) / 2
+      for (let it = 0; it < 2; it++) {
+        const acc = -k * (s.a - target - wind) - 2 * zeta * Math.sqrt(k) * s.v + (ax / len) * 0.9 * amt
+        s.v += acc * sdt
+        s.a = clamp(s.a + s.v * sdt, -0.7, 0.7)
+        // the tip follows the root swing a little late and a little further
+        const k2 = k * 2.4
+        const acc2 = -k2 * (s.a2 - s.a * 1.15) - 2 * 0.5 * Math.sqrt(k2) * s.v2 + (ax / len) * 0.5 * amt
+        s.v2 += acc2 * sdt
+        s.a2 = clamp(s.a2 + s.v2 * sdt, -0.8, 0.8)
+      }
+      pose.clumps![l.id] = [s.a, s.a2]
+    }
+  }
 
   private stepHair(dt: number, pose: Pose) {
     const rig = this.model.rig

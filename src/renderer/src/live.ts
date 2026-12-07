@@ -108,7 +108,8 @@ export function broadcast(pose: Pose) {
       type: 'pose',
       p: [r(pose.yaw), r(pose.pitch), r(pose.roll), r(pose.eyeL), r(pose.eyeR), r(pose.mouth), r(pose.bodyRoll), r(pose.bodyX), r(pose.breath), r(pose.lift), r(pose.squash), r(pose.mouthWide), r(pose.gazeX), r(pose.gazeY)],
       e: pose.expressions,
-      h: hair
+      h: hair,
+      c: Object.fromEntries(Object.entries(pose.clumps ?? {}).map(([k, v]) => [k, [r(v[0]), r(v[1])]]))
     })
   )
 }
