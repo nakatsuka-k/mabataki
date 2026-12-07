@@ -6,7 +6,7 @@ cd "$(dirname "$0")/.."
 out=site/public/sample
 rm -rf "$out" && mkdir -p "$out"
 unzip -q resources/sample.mbtk -d "$out"
-rm -f "$out/source.png" "$out/original.png" "$out/labels.png" "$out/thumb.png"
+rm -rf "$out/source.png" "$out/original.png" "$out/labels.png" "$out/thumb.png" "$out/gen"
 for f in "$out"/images/*.png; do
   cwebp -quiet -q 92 -alpha_q 100 -exact "$f" -o "${f%.png}.webp" && rm "$f"
 done

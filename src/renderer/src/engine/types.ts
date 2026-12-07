@@ -66,6 +66,11 @@ export interface MbLayer {
     /** stiffness multiplier so neighbouring locks drift out of phase */
     k?: number
   }
+  /**
+   * A rigid piece fastened to another layer (a ribbon on a lock, a hat on the head): it follows the motion and the
+   * rotation of that layer at the attach point and never bends.
+   */
+  pin?: { to: string; at: Vec2 }
   /** Optional hair physics (older models: chains deforming one big hair layer). */
   physics?: {
     chains: PhysicsChain[]

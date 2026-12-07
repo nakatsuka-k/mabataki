@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { createModel, openModel } from '../modelio'
+import { EXPR_PROMPT } from '../pipeline/expressions'
 import { runPipeline, type StepId, type StepState } from '../pipeline/run'
 import { useApp } from '../store'
 import { Icon, Logo, Toggle } from '../ui'
@@ -21,16 +22,6 @@ const STEP_LABEL: Record<StepId, string> = {
 }
 
 const EXPRESSIONS = ['にっこり', 'びっくり', 'てれ', 'むっ', 'かなしい', 'ウインク']
-// Describe what moves on the face, not the emotion (emotion words come back exaggerated).
-const EXPR_PROMPT: Record<string, string> = {
-  にっこり: 'both eyes close into smiling arcs: each eye becomes one upward-curved lash line (an upside-down U), as thick and as wide as the upper lash line now; the mouth corners lift into a soft closed-mouth smile; light pink blush on the cheeks',
-  びっくり: 'the eyes open a little wider showing more white around the irises, the eyebrows rise, the mouth opens into a small round "o" no wider than the closed mouth',
-  てれ: 'a band of pink blush across both cheeks and the nose with a few short diagonal blush lines, the upper eyelids lower a little and the irises look slightly down to the side, the mouth is a small slightly wavy closed line',
-  むっ: 'the inner ends of the eyebrows lower and move together, the upper eyelids lower slightly, the cheeks puff out a little, the mouth is a small short line pressed shut',
-  かなしい: 'the inner ends of the eyebrows rise, the upper eyelids droop slightly, the eyes get a thin wet shine along the lower lid, the mouth corners turn slightly down',
-  ウインク: 'the left eye (on the viewer side) closes into one curved lash line, the right eye stays open, the mouth corners lift into a soft closed-mouth smile'
-}
-
 export default function Create() {
   const { createFile, keys, set, notify } = useApp()
   const [name, setName] = useState('')
@@ -55,7 +46,7 @@ export default function Create() {
 
   const hasAnalysisKey = !!keys?.anthropic.set || !!keys?.gemini.set
   const hasImageKey = !!keys?.gemini.set || !!keys?.openai.set
-  const imageCalls = useImageAI ? 4 + (parts ? 5 : 0) + (mouthHalf ? 1 : 0) + exprs.length : 0
+  const imageCalls = useImageAI ? 4 + (parts ? 6 : 0) + (mouthHalf ? 1 : 0) + exprs.length : 0
 
   const start = async () => {
     if (!createFile || started.current) return
@@ -82,14 +73,6 @@ export default function Create() {
           preview: (kind, url) => kind !== 'original' && setPreviews((p) => [...p, { kind, url }])
         }
       )
-      // expression display names: use the chip labels the user picked
-      res.model.expressions = res.model.expressions.map((e, i) => ({ ...e, name: exprs[i] ?? e.name }))
-      res.model.layers = res.model.layers.map((l) => {
-        if (l.role !== 'expression') return l
-        const idx = Object.values(EXPR_PROMPT).indexOf(l.expression ?? '')
-        const label = idx >= 0 ? Object.keys(EXPR_PROMPT)[idx] : l.expression
-        return { ...l, expression: label, name: `表情：${label}` }
-      })
       setSteps((s) => ({ ...s, save: { state: 'running', t0: performance.now() } }))
       const id = await createModel(res.model, res.files)
       setSteps((s) => ({ ...s, save: { state: 'done', t0: s.save?.t0, t1: performance.now() } }))
@@ -162,7 +145,7 @@ export default function Create() {
                     <div className="opt">
                       <span className="t">髪と体をパーツとして描き直す（推奨）</span>
                       <span className="d">
-                        髪なしの顔・前髪・後ろ髪・首から下を、AIに1枚ずつ描かせます。元の絵を切り抜かないので、髪のフチがギザギザにならず、隠れていた所もきれいに描かれます。オフにすると元の絵から切り分けます（元の絵に忠実ですが、境目が粗くなります）。
+                        髪なしの顔・前髪・後ろ髪・首から下・頭の飾りを、AIに1枚ずつ描かせます。描いたパーツはモデルに保存され、あとから1枚ずつ描き直せます。元の絵を切り抜かないので、髪のフチがギザギザにならず、隠れていた所もきれいに描かれます。オフにすると元の絵から切り分けます（元の絵に忠実ですが、境目が粗くなります）。
                       </span>
                       <Toggle on={parts} onChange={setParts} />
                     </div>

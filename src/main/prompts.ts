@@ -16,7 +16,7 @@ export function partPrompt(part: string, key: KeyColour): string {
       return (
         'The image is a character illustration. Redraw it with ALL hair removed: bangs, the hair on top of the head, side locks, ' +
         'the long back hair and every strand over the shoulders, chest, arms and back, plus everything attached to the hair ' +
-        '(ribbons, bows, hair clips, hair ornaments). The head becomes a smooth round bald head in skin colour above the hairline, ' +
+        '(ribbons, bows, hair clips, hair ornaments) and everything worn on the head (hats, headbands, animal ears, horns, halos). The head becomes a smooth round bald head in skin colour above the hairline, ' +
         'with a natural skull shape. Draw everything the hair was hiding: the whole forehead, both eyebrows from end to end, temples, ' +
         'both ears, cheeks, the neck, shoulders, the collar and the clothes underneath. Remove the shadows the hair cast on skin and ' +
         'clothes. The face (eyes, eyebrows, nose, mouth, blush), face outline, neck, body, arms, hands and clothes keep exactly the same ' +
@@ -31,7 +31,8 @@ export function partPrompt(part: string, key: KeyColour): string {
         'covers the top of the head from the crown to the forehead and temples with no gaps. Draw every strand complete from root to ' +
         'tip, including parts that were hidden. Where the face showed between strands, show the background. The visible strands keep ' +
         'exactly the same shape, tips, length, position and colour as in image 1: draw only strands that are in image 1, never make a ' +
-        `strand longer, and never put hair over the face, eyes or mouth where image 1 shows skin. ${rules}`
+        'strand longer, and never put hair over the face, eyes or mouth where image 1 shows skin. The finished image shows hair and ' +
+        `the background only: no skin, no face, no clothes, no outline of the body. ${rules}`
       )
     case 'hairBack':
       return (
@@ -42,7 +43,18 @@ export function partPrompt(part: string, key: KeyColour): string {
         'one continuous surface of hair with no hole, following the round shape of the head; behind the neck and shoulders the hair ' +
         'surface continues. The outer silhouette, strand tips, length and colour stay exactly as in image 1 (a little darker, as it is ' +
         'behind): the back hair is only as long and as wide as the hair in image 1. Short hair stays short; never extend the hair past ' +
-        `the outline it has in image 1. ${rules}`
+        'the outline it has in image 1. The finished image shows hair and the background only: no skin, no face, no clothes, no ' +
+        `outline of the body. ${rules}`
+      )
+    case 'accessories':
+      // asked as an edit of the illustration (keep these, paint the rest): image models isolate a small part far more
+      // reliably that way than when asked to draw it "alone", and it stays exactly in place
+      return (
+        'Edit this exact image: keep ONLY the things worn in the hair or on the head (ribbons, bows, hair clips, hairpins, ' +
+        'scrunchies, headbands, hats, animal ears, horns, halos), exactly as they are, same position, size and colour, and paint ' +
+        `everything else ${bg}: all hair, the face, the head, the body, clothes, glasses, earrings, necklaces and the background. ` +
+        'Do not move, redraw or add anything. Where hair crossed in front of a ribbon or hat, complete that piece underneath in the ' +
+        `same style. If nothing is worn in the hair or on the head, paint the whole image ${bg}.`
       )
     case 'body':
       return (

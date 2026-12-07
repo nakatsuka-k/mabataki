@@ -2,14 +2,15 @@ import { useEffect, useRef, useState } from 'react'
 import type { MotionName } from '../engine/animator'
 import type { LayerRole, MbLayer, RigConfig } from '../engine/types'
 import { live, setCamera, setMic } from '../live'
-import { runExpression } from '../pipeline/run'
+import { loadGen, redrawParts, REDRAWABLE, runExpression } from '../pipeline/run'
+import { openModel, saveModel } from '../modelio'
 import { player, useApp } from '../store'
 import { Icon, Slider, Toggle } from '../ui'
 
 const ROLE_LABEL: Record<LayerRole, string> = {
   body: '体',
   hairBack: '後ろ髪',
-  hairAcc: '髪飾り',
+  hairAcc: '頭の飾り',
   face: '顔',
   eye: '目',
   eyeClosed: '目閉じ',
@@ -21,6 +22,112 @@ const ROLE_LABEL: Record<LayerRole, string> = {
   expression: '表情',
   hairFront: '前髪',
   extra: 'その他'
+}
+
+/* ------------------------------------------------------------------ drawn parts */
+
+/**
+ * The parts the image model drew for this model (kept in its folder), how well each fits the illustration, and a way
+ * to have single parts drawn again and the model rebuilt from them.
+ */
+function GeneratedParts() {
+  const { model, modelId, keys, set, notify, dirty } = useApp()
+  const [thumbs, setThumbs] = useState<Record<string, string> | null>(null)
+  const [q, setQ] = useState<Record<string, number>>({})
+  const [pick, setPick] = useState<string[]>([])
+  const [busy, setBusy] = useState<string | null>(null)
+  const [none, setNone] = useState(false)
+  useEffect(() => {
+    if (!modelId) return
+    let alive = true
+    setThumbs(null)
+    setNone(false)
+    loadGen(modelId).then((g) => {
+      if (!alive) return
+      if (!g) return setNone(true)
+      const t: Record<string, string> = {}
+      for (const k of ['nohair', ...REDRAWABLE.map((r) => r.kind)]) if (g.blobs[k]) t[k] = URL.createObjectURL(g.blobs[k])
+      setThumbs(t)
+      setQ(g.q ?? {})
+    })
+    return () => {
+      alive = false
+    }
+  }, [modelId, model?.updatedAt])
+  if (!model || !modelId) return null
+  if (none)
+    return (
+      <div className="section">
+        <h3>AIが描いたパーツ</h3>
+        <p className="muted" style={{ fontSize: 12, lineHeight: 1.7, margin: 0 }}>
+          このモデルには描いたパーツが保存されていません。v0.11 以降で作ったモデルは、髪・体・頭の飾りをここから1枚ずつ描き直せます。
+        </p>
+      </div>
+    )
+  if (!thumbs) return null
+  const redraw = async () => {
+    if (!pick.length) return
+    if (!keys?.gemini.set && !keys?.openai.set) {
+      set({ settingsOpen: 'keys' })
+      return
+    }
+    try {
+      if (dirty) await saveModel()
+      const cur = useApp.getState().model!
+      const res = await redrawParts(modelId, cur, pick, setBusy)
+      const bin: Record<string, Uint8Array> = {}
+      for (const [rel, blob] of Object.entries(res.files)) bin[rel] = new Uint8Array(await blob.arrayBuffer())
+      const disk = { ...res.model, images: Object.fromEntries(Object.keys(res.model.images).map((k) => [k, `images/${k}.png`])) }
+      await window.mb.models.write(modelId, JSON.stringify(disk, null, 1), bin)
+      await openModel(modelId)
+      set({ mode: 'layers' })
+      const names = REDRAWABLE.filter((r) => pick.includes(r.kind) && !res.kept.includes(r.kind)).map((r) => r.label)
+      const kept = REDRAWABLE.filter((r) => res.kept.includes(r.kind)).map((r) => r.label)
+      notify(
+        names.length
+          ? `${names.join('・')}を描き直して組み直しました${kept.length ? `（${kept.join('・')}は前の方が合っていたので元のまま）` : ''}`
+          : `${kept.join('・')}は描き直した方が元の絵と合わなかったので、元のままにしました。もう一度試せます。`
+      )
+      setPick([])
+    } catch (e) {
+      notify((e as Error).message, true)
+    } finally {
+      setBusy(null)
+    }
+  }
+  const grade = (v?: number) => (v == null ? null : v >= 0.9 ? 'good' : v >= 0.8 ? 'ok' : 'bad')
+  return (
+    <div className="section">
+      <h3>AIが描いたパーツ</h3>
+      <p className="muted" style={{ fontSize: 12, lineHeight: 1.6, margin: '0 0 10px' }}>
+        数字は、元の絵と重なっている割合です。ずれているパーツを選んで描き直すと、そのパーツだけ描き直して組み直します。
+      </p>
+      <div className="genparts">
+        {thumbs.nohair && (
+          <figure className="gp fixed" title="髪なしの土台は、顔・目・口・表情の元になるため、ここでは描き直せません">
+            <img src={thumbs.nohair} alt="" />
+            <figcaption>髪なしの土台</figcaption>
+          </figure>
+        )}
+        {REDRAWABLE.filter((r) => thumbs[r.kind]).map((r) => {
+          const v = q[r.q]
+          const on = pick.includes(r.kind)
+          return (
+            <figure key={r.kind} className={`gp ${on ? 'on' : ''}`} onClick={() => !busy && setPick((p) => (on ? p.filter((x) => x !== r.kind) : [...p, r.kind]))}>
+              <img src={thumbs[r.kind]} alt="" />
+              <figcaption>
+                {r.label}
+                {v != null && <span className={`qv ${grade(v)}`}>{Math.round(v * 100)}%</span>}
+              </figcaption>
+            </figure>
+          )
+        })}
+      </div>
+      <button className="btn primary" style={{ width: '100%', marginTop: 10 }} disabled={!pick.length || !!busy} onClick={redraw}>
+        {busy ?? (pick.length ? `選んだ ${pick.length} 枚を描き直す` : 'パーツを選んでください')}
+      </button>
+    </div>
+  )
 }
 
 /* ------------------------------------------------------------------ layers */
@@ -43,7 +150,7 @@ export function LayersPanel() {
               <div className="ln">{l.name}</div>
               <div className="lr">
                 {ROLE_LABEL[l.role]}
-                {l.physics ? ' · 揺れ' : ''}
+                {l.physics || l.clump ? ' · 揺れ' : l.pin ? ' · 房に固定' : ''}
               </div>
             </div>
             <button
@@ -74,12 +181,15 @@ export function LayerInspector() {
   const layer = model.layers.find((l) => l.id === selected)
   if (!layer)
     return (
-      <div className="section">
-        <h3>レイヤー</h3>
-        <p className="muted" style={{ fontSize: 12, lineHeight: 1.7, margin: 0 }}>
-          左の一覧からレイヤーを選ぶと、奥行き・揺れ・表示を調整できます。キャンバス左上の「基準点」で首や顔の中心をドラッグして直せます。
-        </p>
-      </div>
+      <>
+        <GeneratedParts />
+        <div className="section">
+          <h3>レイヤー</h3>
+          <p className="muted" style={{ fontSize: 12, lineHeight: 1.7, margin: 0 }}>
+            左の一覧からレイヤーを選ぶと、奥行き・揺れ・表示を調整できます。キャンバス左上の「基準点」で首や顔の中心をドラッグして直せます。
+          </p>
+        </div>
+      </>
     )
   const upd = (fn: (l: MbLayer) => void, structural = false) =>
     patchModel(

@@ -16,6 +16,8 @@ import {
   count,
   cutout,
   dilate,
+  pushPull,
+  cloneImg,
   fillHoles,
   distanceFrom,
   erode,
@@ -48,6 +50,8 @@ export interface PartsInput extends Omit<BuildInput, 'original'> {
   body?: Img
   /** Part map of the illustration itself: drawn hair is kept inside the hair it shows (image models invent strands). */
   partmapOrig?: Img
+  /** Things worn in the hair or on the head (ribbons, clips, hats, animal ears), drawn alone. */
+  accessories?: Img
 }
 
 type Progress = (stage: string, p: number) => void
@@ -166,7 +170,8 @@ function fitSimilarity(P: Mask, allow: Mask, cover: Mask, w: number, h: number, 
   // most of the part already lies where it belongs: it is drawn in place (extra invented strands are clipped
   // later); refitting such a part would shrink it to squeeze the invented length in
   const basePrec = score([1, 0, 0], true)
-  if (basePrec > 0.72) return { s: 1, tx: 0, ty: 0, prec: basePrec }
+  // (unless it covers too little of where it belongs: a part drawn zoomed in still lies "inside" a big hair area)
+  if (basePrec > 0.72 && base > 0.7) return { s: 1, tx: 0, ty: 0, prec: basePrec }
   let best = { x: [1, 0, 0], v: base }
   for (const st of starts) {
     const r = nm(st)
@@ -570,16 +575,19 @@ export async function buildFromParts(input: PartsInput, progress: Progress = () 
   // where the illustration has hair / anything at all (from its part map), when we have one
   let hairO: Mask | null = null
   let fgO: Mask | null = null
+  let accO: Mask | null = null
   if (input.partmapOrig) {
     const lab = majority(classify(registerPartmap(O, input.partmapOrig)), w, h)
     hairO = new Uint8Array(n)
     fgO = new Uint8Array(n)
     for (let i = 0; i < n; i++) {
       if (lab[i] === L.hair || lab[i] === L.headAcc) hairO[i] = 1
+      if (lab[i] === L.headAcc) (accO ??= new Uint8Array(n))[i] = 1
       if (lab[i] !== L.none) fgO[i] = 1
     }
     if (count(hairO) < n * 0.003) hairO = null
     if (count(fgO) < n * 0.02) fgO = null
+    if (accO && count(accO) < n * 0.0004) accO = null
   }
   const N = registerPart(O, input.nohair, input.key, refO, fgO && hairO ? { allow: dilate(fgO, w, h, 3), cover: fgO } : undefined, notes, 'nohair')
   // the part colours follow the illustration where both show the same pixels (image models add a cast)
@@ -783,7 +791,9 @@ export async function buildFromParts(input: PartsInput, progress: Progress = () 
     const nIn = erode(Nm, w, h, 2)
     const gap = new Uint8Array(n)
     const hz = erode(hairO, w, h, 1)
-    for (let i = 0; i < n; i++) if (hz[i] && !fa[i] && !(ba[i] && !nIn[i])) gap[i] = 1
+    // (head wear is its own part now: never patch a ribbon into the hair)
+    const accZ = accO ? dilate(accO, w, h, 3) : null
+    for (let i = 0; i < n; i++) if (hz[i] && !fa[i] && !(ba[i] && !nIn[i]) && !(accZ && accZ[i])) gap[i] = 1
     // ignore slivers along part borders; keep real holes
     const cc = components(gap, w, h)
     const minA = Math.max(60, Math.round(n * 0.00012))
@@ -855,6 +865,64 @@ export async function buildFromParts(input: PartsInput, progress: Progress = () 
         else (rx += x), rn++
       }
     return { ln, rn, lx: ln ? lx / ln : faceCx - faceW * 0.6, rx: rn ? rx / rn : faceCx + faceW * 0.6 }
+  }
+
+  // ---- head wear, drawn as its own part: decided here (before the hair is cut into locks) ----
+  let A: Img | null = null
+  {
+    if (input.accessories) {
+      A = registerPart(O, input.accessories, input.key, refO, accO && hairO ? { allow: dilate(or(hairO, accO), w, h, 4), cover: accO } : undefined, [], 'acc')
+      const am = alphaMask(A, 128)
+      const drawn = count(am)
+      if (accO) {
+        // share of the drawing that lies on head wear the illustration has; invented extras are cut off
+        const zone = dilate(accO, w, h, Math.max(6, Math.round(faceW * 0.1)))
+        let on = 0
+        for (let i = 0; i < n; i++) if (am[i] && zone[i]) on++
+        const q = drawn ? on / drawn : 0
+        notes.push(`q:acc:${q.toFixed(2)}`)
+        for (let i = 0; i < n; i++) if (!zone[i]) A.data[i * 4 + 3] = 0
+        // a drawing that is mostly something else (the whole character, hair) is not used: the head wear is then cut
+        // from the illustration below, exactly as drawn there
+        if (q < 0.8 || count(alphaMask(A, 128)) < count(accO) * 0.4) A = null
+      } else if (drawn < n * 0.0004) A = null
+    }
+    // the illustration has head wear but no usable drawing of it: cut it from the illustration so it is not lost
+    if (!A && accO) {
+      A = cloneImg(O)
+      const soft = smoothAlpha(dilate(accO, w, h, 1), w, h, 0.9, 1.8)
+      for (let i = 0; i < n; i++) A.data[i * 4 + 3] = Math.round(A.data[i * 4 + 3] * soft[i])
+      notes.push('acc-from-illustration')
+    }
+    if (A) {
+      // solid pieces only: faint ghost outlines of the rest of the character are thin lines with no solid core
+      {
+        const core = erode(alphaMask(A, 200), w, h, 2)
+        const m0 = alphaMask(A, 24)
+        const c0 = components(m0, w, h)
+        const coreN = new Float64Array(c0.comps.length + 2)
+        for (let i = 0; i < n; i++) if (core[i] && c0.labels[i]) coreN[c0.labels[i]]++
+        const keep = new Set(c0.comps.filter((c) => coreN[c.label] >= Math.max(30, c.area * 0.2)).map((c) => c.label))
+        for (let i = 0; i < n; i++) if (m0[i] && !keep.has(c0.labels[i])) A.data[i * 4 + 3] = 0
+      }
+      // the hair parts were drawn with the head wear on them: take it out of the hair, so it is not there twice when
+      // the piece and the lock move a little apart, and continue the hair underneath from the hair around it
+      {
+        const under = dilate(alphaMask(A, 40), w, h, 2)
+        for (const H of [front, back]) {
+          if (!H) continue
+          const hm = alphaMask(H, 128)
+          const kept = sub(hm, under)
+          const fillZ = and(under, fillHoles(close(kept, w, h, Math.max(4, Math.round(faceW * 0.05))), w, h))
+          const known = erode(kept, w, h, 1)
+          if (count(known) > 50) pushPull(H, known, fillZ)
+          for (let i = 0; i < n; i++) {
+            if (!under[i]) continue
+            H.data[i * 4 + 3] = fillZ[i] ? 255 : 0
+          }
+        }
+      }
+    }
   }
 
   const out: BuiltLayer[] = []
@@ -999,6 +1067,53 @@ export async function buildFromParts(input: PartsInput, progress: Progress = () 
       }
     }
   } else notes.push('no-bangs')
+
+  // ---- head wear: rigid pieces fastened to the lock (or the head) they sit on, drawn on top of the hair ----
+  {
+    if (A) {
+      const am = alphaMask(A, 64)
+      const cc = components(am, w, h)
+      const big = cc.comps.filter((c) => c.area >= n * 0.0003)
+      const pieceOf = new Int32Array(n).fill(-1)
+      for (let i = 0; i < n; i++) {
+        const lb = cc.labels[i]
+        if (!lb && !A.data[i * 4 + 3]) continue
+        // small specks and the soft rim join the nearest big piece
+        let best = -1
+        let bd = Infinity
+        const x = i % w
+        const y = (i / w) | 0
+        big.forEach((c, k) => {
+          if (c.label === lb) (best = k), (bd = -1)
+          if (bd < 0) return
+          const d = Math.hypot(x - c.cx, y - c.cy)
+          if (d < bd) (bd = d), (best = k)
+        })
+        if (best >= 0 && (bd < 0 || bd < faceW * 0.4)) pieceOf[i] = best
+      }
+      const hosts = out.filter((l) => l.meta.clump).reverse()
+      const face = out.find((l) => l.meta.role === 'face')
+      big.forEach((c, k) => {
+        const img = makeImg(w, h)
+        for (let i = 0; i < n; i++) if (pieceOf[i] === k) img.data.set(A!.data.subarray(i * 4, i * 4 + 4), i * 4)
+        const at = { x: Math.round(c.cx), y: Math.round(c.cy) }
+        // fastened to the topmost hair lock under its centre (else the nearest lock, else the head)
+        const covers = (l: BuiltLayer) => {
+          const r = l.meta.rect
+          const lx = at.x - r.x
+          const ly = at.y - r.y
+          return lx >= 0 && ly >= 0 && lx < l.img.w && ly < l.img.h && l.img.data[(ly * l.img.w + lx) * 4 + 3] > 128
+        }
+        let host = hosts.find((l) => l.meta.clump!.kind !== 'base' && covers(l)) ?? hosts.find(covers)
+        if (!host && hosts.length)
+          host = hosts.reduce((a, l) => (Math.hypot(l.meta.clump!.root.x - at.x, l.meta.clump!.root.y - at.y) < Math.hypot(a.meta.clump!.root.x - at.x, a.meta.clump!.root.y - at.y) ? l : a))
+        const to = host?.meta.id ?? face?.meta.id
+        const l = make(`髪飾り ${k + 1}`, 'hairAcc', img, 0.3, to ? { pin: { to, at } } : {})
+        if (l) out.push(l)
+      })
+      if (big.length) notes.push(`acc:${big.length}`)
+    }
+  }
 
   const hairLen = Math.max(lowerH, hairBottom - eyeLine)
   const lenRatio = hairLen / h

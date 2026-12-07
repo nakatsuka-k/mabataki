@@ -5,7 +5,7 @@
 
 **ダウンロード: https://mabataki-bps.pages.dev** （[Releases](https://github.com/nakatsuka-k/mabataki/releases/latest) からも入手できます）
 
-- 一枚絵 → 自動レイヤー分け（体・後ろ髪・顔・目・目閉じ・口・口開き・前髪・表情）。髪なしの顔・前髪・後ろ髪・体はAIが1枚ずつ描き直すので、髪のフチがギザギザになりません
+- 一枚絵 → 自動レイヤー分け（体・後ろ髪・顔・目・瞳・口・前髪と横髪の房・頭の飾り・表情）。髪なしの顔・前髪・後ろ髪・体・頭の飾りはAIが1枚ずつ描くので、髪のフチがギザギザになりません。描いたパーツはモデルに保存され、合わないパーツだけあとから描き直せます
 - 首振り・まばたき・視線（瞳が目の中で動く。カメラの目線・カーソルを追う）・口パク・房ごとの髪の揺れ・ジャンプ（ぴょんぴょん）・うなずき・首かしげ
 - Webカメラで顔トラッキング（MediaPipe、映像は端末の外に出ません）、マイクで口パク（声の母音「あいうえお」で口の形も変わります）
 - OBS のブラウザソースにそのまま出せるローカル配信（背景透過）、デスクトップ透過ウィンドウ
@@ -45,12 +45,21 @@ so every face piece shares one source. `src/renderer/src/pipeline/parts.ts` then
 5. **Patches holes**: hair the illustration shows but no drawn part covers (twin tails drawn thinner, a lock moved)
    is taken from the illustration itself, matted, and placed under the drawn part (front hair over the face/body,
    back hair elsewhere).
-6. **Cuts the hair into locks**, one layer each (the bangs, the locks beside the face, the back hair), along the
+6. **Head wear** (ribbons, clips, hats, animal ears) is its own part, asked as an edit of the illustration ("keep these,
+   paint the rest green"). It is taken out of the hair parts (the hair under it is continued), split into pieces, and
+   each piece is a rigid layer pinned to the lock it sits on: it follows that lock's swing and turn but never bends.
+   If no usable drawing comes back, the pieces are cut from the illustration instead.
+7. **Cuts the hair into locks**, one layer each (the bangs, the locks beside the face, the back hair), along the
    drawn lines between strands (a zone flood, then each lock grown up from its tip), with a still base under the
    front locks so a gap between swinging locks shows hair. Each lock is a two-stage pendulum that moves rigidly with
    the head and bends along its axis without stretching (after Keshin2D Unlimited's hair clumps): no rubbery warping.
-7. Builds face, eyes, mouth and expressions from the hairless image with the regular builder below, and stacks
+8. Builds face, eyes, mouth and expressions from the hairless image with the regular builder below, and stacks
    back hair → body → face → front hair. Parts that still lie mostly outside where they belong are redrawn once.
+
+The drawn parts are saved in the model folder (`gen/`, with `meta.json` holding the part quality). In the app,
+パーツ → AIが描いたパーツ shows them with how much of each lies where the illustration has it; picked parts are drawn
+again and the model is rebuilt from them, keeping the rig tuning and expressions added later. A redrawn part that fits
+worse than the one it replaces is dropped. During creation, parts under 80 % are redrawn automatically (two rounds).
 
 ### Cut from the illustration (fallback, or with the option off)
 

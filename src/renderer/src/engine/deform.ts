@@ -223,12 +223,11 @@ function wrapBackHair(model: MbModel, p: Vec2, rx: number, ry: number, pose: Pos
  * of the lock rests on the skull and does not bend. After the "hair clumps" of Keshin2D Unlimited (MIT).
  */
 const LOCK_N = 24
-const lockTab = new Float32Array((LOCK_N + 1) * 3)
-function deformLock(model: MbModel, layer: MbLayer, mesh: Mesh, pose: Pose) {
+
+/** Point mapper of a hair lock for the current pose (rest model px -> screen model px). */
+function lockMapper(model: MbModel, layer: MbLayer, pose: Pose) {
   const c = layer.clump!
   const rig = model.rig
-  const { rest, out } = mesh
-  const n = rest.length / 2
   const rx = c.root.x
   const ry = c.root.y
   const dx0 = c.tip.x - rx
@@ -243,25 +242,23 @@ function deformLock(model: MbModel, layer: MbLayer, mesh: Mesh, pose: Pose) {
   // swing limits: bangs stay compact; locks beside the face barely swing into it
   const AMAX = c.kind === 'bangs' ? 0.22 : 0.4
   const inward = c.kind === 'side' ? (rx < rig.faceCenter.x ? -1 : 1) : 0
-  const span = len * 1.35
-  const step = span / LOCK_N
+  const step = (len * 1.35) / LOCK_N
+  const tab = new Float32Array((LOCK_N + 1) * 3)
   let X = 0
   let Y = 0
   let a0 = 0
-  lockTab[0] = lockTab[1] = lockTab[2] = 0
   for (let i = 1; i <= LOCK_N; i++) {
     const tt = clamp(((i * step) / len - t0) / (1 - t0), 0, 1.3)
     let a = phi * Math.pow(tt, 1.55) + (phi2 - phi) * 0.72 * Math.pow(tt, 2.3)
     a = AMAX * Math.tanh(a / AMAX)
     if (inward && a * inward > 0) a = inward * 0.07 * Math.tanh((a * inward) / 0.07)
     const am = (a + a0) / 2
-    // rotate the axis direction (u) by am
     X += (ux * Math.cos(am) - uy * Math.sin(am)) * step
     Y += (ux * Math.sin(am) + uy * Math.cos(am)) * step
     a0 = a
-    lockTab[i * 3] = X
-    lockTab[i * 3 + 1] = Y
-    lockTab[i * 3 + 2] = a
+    tab[i * 3] = X
+    tab[i * 3 + 1] = Y
+    tab[i * 3 + 2] = a
   }
   // rigid head motion of the whole lock, taken at its root (back locks also tuck behind the head on a turn)
   const anchor = c.root
@@ -271,9 +268,7 @@ function deformLock(model: MbModel, layer: MbLayer, mesh: Mesh, pose: Pose) {
   const wrapDx = A.x - wrapX
   const lowerH = rig.faceRadius.y / 1.1
   const chin = rig.eyeLine + lowerH
-  for (let i = 0; i < n; i++) {
-    const x = rest[i * 2]
-    const y = rest[i * 2 + 1]
+  return (x: number, y: number): Vec2 => {
     const a = (x - rx) * ux + (y - ry) * uy
     const nn = (x - rx) * wx + (y - ry) * wy
     let px = x
@@ -283,15 +278,14 @@ function deformLock(model: MbModel, layer: MbLayer, mesh: Mesh, pose: Pose) {
       const k = Math.floor(fi)
       const fr = fi - k
       const j = k * 3
-      const bx = lockTab[j] + (lockTab[j + 3] - lockTab[j]) * fr
-      const by = lockTab[j + 1] + (lockTab[j + 4] - lockTab[j + 1]) * fr
-      const th = lockTab[j + 2] + (lockTab[j + 5] - lockTab[j + 2]) * fr
+      const bx = tab[j] + (tab[j + 3] - tab[j]) * fr
+      const by = tab[j + 1] + (tab[j + 4] - tab[j + 1]) * fr
+      const th = tab[j + 2] + (tab[j + 5] - tab[j + 2]) * fr
       const cs = Math.cos(th)
       const sn = Math.sin(th)
       px = rx + bx + nn * (wx * cs - wy * sn)
       py = ry + by + nn * (wx * sn + wy * cs)
     }
-    // head motion: the same for every point of the lock (translation + roll about the neck)
     const p = transformPoint(model, 'head', layer.depth, px, py, pose, false, anchor)
     p.x += wrapDx
     // long hair lying on the shoulders follows the body there, eased in over a long stretch
@@ -301,8 +295,51 @@ function deformLock(model: MbModel, layer: MbLayer, mesh: Mesh, pose: Pose) {
       p.x += (q.x - p.x) * t
       p.y += (q.y - p.y) * t
     }
+    return p
+  }
+}
+
+/**
+ * A hair lock: bends along its root→tip axis without changing length (orientation at each arc length, summed up
+ * from the root, like a cantilever), keeps its shape across the axis, and moves rigidly with the head. The first part
+ * of the lock rests on the skull and does not bend. After the "hair clumps" of Keshin2D Unlimited (MIT).
+ */
+function deformLock(model: MbModel, layer: MbLayer, mesh: Mesh, pose: Pose) {
+  const map = lockMapper(model, layer, pose)
+  const { rest, out } = mesh
+  for (let i = 0; i < rest.length / 2; i++) {
+    const p = map(rest[i * 2], rest[i * 2 + 1])
     out[i * 2] = p.x
     out[i * 2 + 1] = p.y
+  }
+}
+
+/**
+ * A rigid piece fastened to another layer: the attach point follows that layer, the piece turns with it (measured
+ * from a second point a little below), and keeps its shape exactly.
+ */
+function deformPinned(model: MbModel, layer: MbLayer, mesh: Mesh, pose: Pose) {
+  const pin = layer.pin!
+  const host = model.layers.find((l) => l.id === pin.to)
+  const d = Math.max(8, model.rig.faceRadius.y * 0.25)
+  let map: (x: number, y: number) => Vec2
+  if (host?.clump) map = lockMapper(model, host, pose)
+  else {
+    const g = host?.group ?? 'head'
+    const dep = host?.depth ?? 0.3
+    map = (x, y) => transformPoint(model, g, dep, x, y, pose, false, pin.at)
+  }
+  const P = map(pin.at.x, pin.at.y)
+  const Q = map(pin.at.x, pin.at.y + d)
+  const ang = Math.atan2(Q.x - P.x, Q.y - P.y) * -1
+  const cs = Math.cos(ang)
+  const sn = Math.sin(ang)
+  const { rest, out } = mesh
+  for (let i = 0; i < rest.length / 2; i++) {
+    const dx = rest[i * 2] - pin.at.x
+    const dy = rest[i * 2 + 1] - pin.at.y
+    out[i * 2] = P.x + dx * cs - dy * sn
+    out[i * 2 + 1] = P.y + dx * sn + dy * cs
   }
 }
 
@@ -354,6 +391,10 @@ export function deformLayer(model: MbModel, layer: MbLayer, mesh: Mesh, pose: Po
 
   if (layer.clump) {
     deformLock(model, layer, mesh, pose)
+    return
+  }
+  if (layer.pin) {
+    deformPinned(model, layer, mesh, pose)
     return
   }
   const hair = layer.physics ? pose.hair[layer.id] : undefined
