@@ -34,8 +34,9 @@ export const IMAGE_PROMPTS: Record<string, string> = {
 
 export function expressionPrompt(expr: string) {
   return (
-    `Edit this exact image: change ONLY these parts of the face: ${expr}. Keep the eye shape, eye size and the mouth position recognisably the same ` +
-    `as now (subtle, natural changes, not exaggerated or cartoon-like). No teeth. ${KEEP}`
+    `Edit this exact image: change ONLY these parts of the face: ${expr}. Keep the eye size, iris colour, lash style and the mouth position ` +
+    'the same as now (natural changes in the same art style, not exaggerated or cartoon-like). Do not add shadows, dark rings or makeup ' +
+    `around the eyes. No teeth. ${KEEP}`
   )
 }
 

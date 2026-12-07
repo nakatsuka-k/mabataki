@@ -86,9 +86,26 @@ export function layerAlpha(layer: MbLayer, pose: Pose, model: MbModel): number {
       a *= hasHalf ? smooth(0.5, 0.8, pose.mouth) : smooth(0.08, 0.6, pose.mouth)
       break
     }
-    case 'expression':
-      a *= pose.expressions[layer.expression ?? ''] ?? 0
+    case 'expression': {
+      const e = pose.expressions[layer.expression ?? ''] ?? 0
+      if (layer.exprPart === 'eye') {
+        const o = layer.side === 'L' ? pose.eyeL : pose.eyeR
+        const hasClosed = model.layers.some((l) => l.role === 'eyeClosed' && l.side === layer.side)
+        a *= e * (hasClosed ? smooth(0.2, 0.32, o) : 1)
+      } else if (layer.exprPart === 'mouth') a *= e * (1 - smooth(0.08, 0.3, pose.mouth))
+      else a *= e
       return a
+    }
+  }
+  // the regular eye / closed mouth step aside while an expression's own eye or mouth is showing
+  if (layer.role === 'eye' || layer.role === 'iris' || layer.role === 'eyeMask' || layer.role === 'mouth') {
+    let cover = 0
+    for (const l of model.layers) {
+      if (l.role !== 'expression' || !l.visible) continue
+      const hit = layer.role === 'mouth' ? l.exprPart === 'mouth' : l.exprPart === 'eye' && l.side === layer.side
+      if (hit) cover = Math.max(cover, pose.expressions[l.expression ?? ''] ?? 0)
+    }
+    a *= 1 - cover
   }
   // Expressions sit on top of eyes/mouth; nothing to do for base layers.
   void exprTotal
@@ -198,10 +215,11 @@ export function deformLayer(model: MbModel, layer: MbLayer, mesh: Mesh, pose: Po
   let localScaleX = 1
   let shiftX = 0
   let shiftY = 0
-  if (layer.role === 'eye' || layer.role === 'eyeClosed' || layer.role === 'eyeMask' || layer.role === 'iris') {
+  const exprEye = layer.role === 'expression' && layer.exprPart === 'eye'
+  if (layer.role === 'eye' || layer.role === 'eyeClosed' || layer.role === 'eyeMask' || layer.role === 'iris' || exprEye) {
     const o = layer.side === 'L' ? pose.eyeL : pose.eyeR
-    // iris and eye-white mask squash about the open eye's own pivot, so all three stay registered
-    const er = layer.role === 'eyeMask' || layer.role === 'iris' ? (model.layers.find((l) => l.role === 'eye' && l.side === layer.side)?.rect ?? r) : r
+    // iris, eye-white mask and an expression's eye squash about the open eye's own pivot, so they stay registered
+    const er = layer.role === 'eyeMask' || layer.role === 'iris' || exprEye ? (model.layers.find((l) => l.role === 'eye' && l.side === layer.side)?.rect ?? r) : r
     localPivotY = er.y + er.h * 0.62
     if (layer.role === 'iris') {
       // free room inside the eye white is about a quarter of the eye width per side; vertical travel is small

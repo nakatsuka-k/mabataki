@@ -1021,7 +1021,13 @@ export async function buildModel(input: BuildInput, progress: Progress = () => {
     if (halfV) push('口（半開き）', 'mouthHalf', 'head', halfV, overlayAlpha(mouthRegion), 0.26)
     if (openV) push('口（開き）', 'mouthOpen', 'head', openV, overlayAlpha(mouthRegion), 0.26)
   }
-  for (const ex of exprRegions) push(`表情：${ex.name}`, 'expression', 'head', ex.img, smoothAlpha(ex.region, w, h, 1.6, 1.5), 0.27, { expression: ex.name })
+  for (const ex of exprRegions)
+    for (const part of splitExpression(ex.region, eyeRegions, mouthRegion, w, h, lowerH))
+      push(part.name ? `表情：${ex.name}（${part.name}）` : `表情：${ex.name}`, 'expression', 'head', ex.img, smoothAlpha(part.mask, w, h, 1.4, 1.6), 0.27, {
+        expression: ex.name,
+        ...(part.part ? { exprPart: part.part } : {}),
+        ...(part.side ? { side: part.side } : {})
+      })
 
   const hfBB = bbox(frontT, w, h)
   if (hfBB && count(frontT) > n * 0.001) {
@@ -1043,6 +1049,37 @@ export async function buildModel(input: BuildInput, progress: Progress = () => {
   progress('done', 1)
 
   return { width: w, height: h, layers, rig, labels: lab, character: C, notes }
+}
+
+/**
+ * Splits an expression's changed region into the eyes, the mouth and the rest, so blinking, gaze-free eyes and
+ * talking keep working while the expression is on (a single face overlay freezes the eyes and the mouth).
+ */
+export function splitExpression(reg: Mask, eyes: Mask[], mouth: Mask | null, w: number, h: number, lowerH: number) {
+  const parts: { mask: Mask; part?: 'eye' | 'mouth' | 'face'; side?: 'L' | 'R'; name?: string }[] = []
+  if (eyes.length !== 2) return [{ mask: reg }]
+  let rest = reg
+  eyes.forEach((e, i) => {
+    const bb = bbox(e, w, h)
+    if (!bb) return
+    // the eye zone: the eye and a margin, but not up into the brow (brows stay on the 'face' piece)
+    const zone = rectMask(w, h, bb.x - bb.w * 0.25, bb.y - bb.h * 0.15, bb.x + bb.w * 1.25, bb.y + bb.h * 1.3)
+    const m = or(and(reg, zone), e)
+    parts.push({ mask: m, part: 'eye', side: i === 0 ? 'L' : 'R', name: i === 0 ? '左目' : '右目' })
+    rest = sub(rest, m)
+  })
+  if (mouth && count(mouth)) {
+    const zone = and(dilate(mouth, w, h, Math.round(lowerH * 0.14)), reg)
+    const m = or(zone, mouth)
+    parts.push({ mask: m, part: 'mouth', name: '口' })
+    rest = sub(rest, m)
+  }
+  const cc = components(rest, w, h)
+  const keep = new Set(cc.comps.filter((c) => c.area >= 40).map((c) => c.label))
+  const r: Mask = new Uint8Array(w * h)
+  for (let i = 0; i < r.length; i++) if (keep.has(cc.labels[i])) r[i] = 1
+  if (count(r) >= 40) parts.push({ mask: r, part: 'face', name: '眉・ほお' })
+  return parts
 }
 
 /**
@@ -1134,7 +1171,15 @@ export function labelPreview(lab: Uint8Array, w: number, h: number): Img {
 }
 
 /** Builds one expression overlay later (from the studio) using the stored label map. */
-export function buildExpressionLayer(original: Img, labels: Uint8Array, rig: RigConfig, variant: Img, name: string, id: string): BuiltLayer | null {
+export function buildExpressionLayer(
+  original: Img,
+  labels: Uint8Array,
+  rig: RigConfig,
+  variant: Img,
+  name: string,
+  id: string,
+  zones?: { eyes: Rect[]; mouth?: Rect }
+): BuiltLayer[] {
   const { w, h } = original
   const n = w * h
   const V = alignVariant(original, variant)
@@ -1151,12 +1196,30 @@ export function buildExpressionLayer(original: Img, labels: Uint8Array, rig: Rig
   const keep = new Set(cc.comps.filter((c) => c.area > n * 0.00005).map((c) => c.label))
   reg = new Uint8Array(n)
   for (let i = 0; i < n; i++) if (keep.has(cc.labels[i])) reg[i] = 1
-  if (count(reg) < 30) return null
+  if (count(reg) < 30) return []
   reg = and(sub(dilate(fillHoles(reg, w, h), w, h, 2), dilate(hair, w, h, 1)), fg)
-  const cut = cutout(V, feather(reg, w, h, 2))
-  if (!cut) return null
-  return {
-    meta: { id, name: `表情：${name}`, role: 'expression', expression: name, group: 'head', rect: cut.rect, depth: 0.27, visible: true, opacity: 1 },
-    img: cut.img
-  }
+  const rm = (r: Rect) => rectMask(w, h, r.x, r.y, r.x + r.w, r.y + r.h)
+  const parts = zones && zones.eyes.length === 2 ? splitExpression(reg, zones.eyes.map(rm), zones.mouth ? rm(zones.mouth) : null, w, h, lowerH) : [{ mask: reg } as ReturnType<typeof splitExpression>[number]]
+  const out: BuiltLayer[] = []
+  parts.forEach((part, k) => {
+    const cut = cutout(V, feather(part.mask, w, h, 2))
+    if (!cut) return
+    out.push({
+      meta: {
+        id: `${id}-${k}`,
+        name: part.name ? `表情：${name}（${part.name}）` : `表情：${name}`,
+        role: 'expression',
+        expression: name,
+        ...(part.part ? { exprPart: part.part } : {}),
+        ...(part.side ? { side: part.side } : {}),
+        group: 'head',
+        rect: cut.rect,
+        depth: 0.27,
+        visible: true,
+        opacity: 1
+      },
+      img: cut.img
+    })
+  })
+  return out
 }

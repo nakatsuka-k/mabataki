@@ -645,6 +645,27 @@ export async function buildFromParts(input: PartsInput, progress: Progress = () 
           l.img.data[j] = Math.round(l.img.data[j] * faceAllowed[Y * w + X])
         }
     }
+    if (l.meta.role === 'face' && B) {
+      // the head layer keeps only the head: pieces whose middle lies below the chin (a choker, the collar, the neck
+      // the part map called "face") are on the drawn body already and would show twice once the head moves
+      const lw = l.img.w
+      const lh = l.img.h
+      const m = new Uint8Array(lw * lh)
+      for (let k = 0; k < m.length; k++) m[k] = l.img.data[k * 4 + 3] > 24 ? 1 : 0
+      const cc = components(m, lw, lh)
+      const drop = new Set(cc.comps.filter((c) => c.cy + l.meta.rect.y > chinY - lowerH * 0.05).map((c) => c.label))
+      let dropped = 0
+      for (let k = 0; k < m.length; k++) if (drop.has(cc.labels[k])) (l.img.data[k * 4 + 3] = 0), dropped++
+      // and nothing of the head layer hangs far below the chin (neck skin joined to the jaw)
+      const cut = Math.round(chinY + lowerH * 0.12 - l.meta.rect.y)
+      for (let y = Math.max(0, cut); y < lh; y++)
+        for (let x = 0; x < lw; x++) {
+          const k = y * lw + x
+          const fade = Math.min(1, (y - cut) / 4)
+          l.img.data[k * 4 + 3] = Math.round(l.img.data[k * 4 + 3] * (1 - fade))
+        }
+      if (dropped) notes.push('face-trimmed')
+    }
     if (l.meta.role === 'body' && B) {
       const b = make('体', 'body', B, 0)
       if (b) {

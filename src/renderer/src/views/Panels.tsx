@@ -236,17 +236,19 @@ export function MotionInspector() {
         fetch(`mbfile://models/${modelId}/labels.png`).then((x) => x.blob())
       ])
       const res = await runExpression(model, src, lab, name)
-      if (!res) throw new Error('表情の違いが見つかりませんでした。別の言い方で試してください。')
-      const key = res.meta.id
-      const url = URL.createObjectURL(res.png)
-      set({ pending: { ...pending, [`images/${key}.png`]: res.png } })
+      if (!res.length) throw new Error('表情の違いが見つかりませんでした。別の言い方で試してください。')
+      const files = Object.fromEntries(res.map((r) => [`images/${r.meta.id}.png`, r.png]))
+      set({ pending: { ...pending, ...files } })
       patchModel(
         (m) => {
-          m.images[key] = url
-          const hf = m.layers.findIndex((l) => l.role === 'hairFront')
-          const layer = { ...res.meta, expression: name, name: `表情：${name}`, image: key }
-          if (hf >= 0) m.layers.splice(hf, 0, layer)
-          else m.layers.push(layer)
+          for (const r of res) {
+            const key = r.meta.id
+            m.images[key] = URL.createObjectURL(r.png)
+            const hf = m.layers.findIndex((l) => l.role === 'hairFront')
+            const layer = { ...r.meta, expression: name, image: key }
+            if (hf >= 0) m.layers.splice(hf, 0, layer)
+            else m.layers.push(layer)
+          }
           m.expressions.push({ name, key: String(m.expressions.length + 1) })
           return m
         },

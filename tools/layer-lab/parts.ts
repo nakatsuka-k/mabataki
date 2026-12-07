@@ -6,7 +6,7 @@ const dir = process.argv[2]
 const W = 896, H = 1200
 const load = (f: string) => existsSync(`${dir}/${f}.rgba`) ? { w: W, h: H, data: new Uint8ClampedArray(readFileSync(`${dir}/${f}.rgba`)) } : undefined
 const t0 = performance.now()
-const exprs = [['にっこり', 'expr1'], ['びっくり', 'expr2']].filter(([, f]) => load(f)).map(([name, f]) => ({ name, img: load(f)! }))
+const exprs = [['にっこり', 'expr1'], ['びっくり', 'expr2'], ['てれ', 'expr3'], ['むっ', 'expr4']].filter(([, f]) => load(f)).map(([name, f]) => ({ name, img: load(f)! }))
 const input = { expressions: exprs, original: load('orig')!, key: 'green', nohair: load('nohair')!, hairFront: load('front'), hairBack: load('back'), body: load('body'), partmapOrig: load('partmapOrig'), partmap: load('partmap'), eyesClosed: load('eyesClosed'), mouthOpen: load('mouthOpen'), mouthHalf: load('mouthHalf'), eyesEmpty: load('eyesEmpty') } as const
 const r = await buildFromParts(input as any)
 const out = `${dir}/out`

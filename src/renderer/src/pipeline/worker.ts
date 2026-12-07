@@ -15,7 +15,16 @@ export type WorkerRequest =
       analysis?: Analysis
       parts?: { key: 'green' | 'magenta'; nohair: Blob; hairFront?: Blob; hairBack?: Blob; body?: Blob; partmapOrig?: Blob }
     }
-  | { type: 'expression'; original: Blob; labels: Blob; rig: import('../engine/types').RigConfig; variant: Blob; name: string; id: string }
+  | {
+      type: 'expression'
+      original: Blob
+      labels: Blob
+      rig: import('../engine/types').RigConfig
+      variant: Blob
+      name: string
+      id: string
+      zones?: { eyes: import('../engine/types').Rect[]; mouth?: import('../engine/types').Rect }
+    }
 
 const post = (m: unknown) => (self as unknown as Worker).postMessage(m)
 
@@ -78,8 +87,8 @@ self.onmessage = async (e: MessageEvent<WorkerRequest>) => {
       const lab = new Uint8Array(original.w * original.h)
       for (let i = 0; i < lab.length; i++) lab[i] = labImg.data[i * 4]
       const variant = await decode(req.variant, original.w, original.h)
-      const l = buildExpressionLayer(original, lab, req.rig, variant, req.name, req.id)
-      post({ type: 'done', result: l ? { meta: l.meta, png: await encodePng(l.img) } : null })
+      const ls = buildExpressionLayer(original, lab, req.rig, variant, req.name, req.id, req.zones)
+      post({ type: 'done', result: await Promise.all(ls.map(async (l) => ({ meta: l.meta, png: await encodePng(l.img) }))) })
     }
   } catch (err) {
     post({ type: 'error', message: (err as Error).message, stack: (err as Error).stack })

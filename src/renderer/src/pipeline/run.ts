@@ -399,6 +399,9 @@ export async function runExpression(model: MbModel, source: Blob, labels: Blob, 
   const r = await window.mb.ai.edit(flat, 'image/png', 'expression', name, aspect)
   const variant = b64ToBlob(r.data, r.mime)
   const id = `expression-${uid()}`
-  const res = await runWorker<{ meta: Omit<MbLayer, 'image'>; png: Blob } | null>({ type: 'expression', original: source, labels, rig: model.rig, variant, name, id })
-  return res
+  // eye / mouth boxes of the model, so the new expression splits into eyes, mouth and the rest like built ones
+  const eyes = (['L', 'R'] as const).map((s) => model.layers.find((l) => l.role === 'eye' && l.side === s)?.rect).filter((r): r is NonNullable<typeof r> => !!r)
+  const mouth = model.layers.find((l) => l.role === 'mouth')?.rect
+  const zones = eyes.length === 2 ? { eyes, mouth } : undefined
+  return runWorker<{ meta: Omit<MbLayer, 'image'>; png: Blob }[]>({ type: 'expression', original: source, labels, rig: model.rig, variant, name, id, zones })
 }

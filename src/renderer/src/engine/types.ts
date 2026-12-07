@@ -42,6 +42,11 @@ export interface MbLayer {
   side?: 'L' | 'R'
   /** Expression name for role === 'expression'. */
   expression?: string
+  /**
+   * Which piece of an expression this layer is. 'eye' replaces that side's eye (still blinks), 'mouth' replaces the
+   * closed mouth (talking shows the regular mouth shapes), 'face' is the rest (brows, blush). Unset = whole overlay.
+   */
+  exprPart?: 'eye' | 'mouth' | 'face'
   group: LayerGroup
   rect: Rect
   /** Key into the model's image table. */

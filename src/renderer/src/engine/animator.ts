@@ -122,8 +122,11 @@ export class Animator {
   }
 
   setExpression(name: string | null) {
+    const cur = Object.entries(this.expressionTarget).find(([, v]) => v > 0)?.[0] ?? null
     for (const k of Object.keys(this.expressionTarget)) this.expressionTarget[k] = 0
     if (name) this.expressionTarget[name] = 1
+    // swap the eyes while they are shut: a blink hides the cross-fade between two drawings of the eyes
+    if (cur !== name && !this.trackedEyes && this.blinkT < this.nextBlink) this.blinkT = this.nextBlink
   }
 
   private queueJump(strength: number) {
@@ -294,7 +297,7 @@ export class Animator {
     for (const e of this.model.expressions) {
       const target = this.expressionTarget[e.name] ?? 0
       const cur = this.expr[e.name] ?? 0
-      this.expr[e.name] = cur + (target - cur) * (1 - Math.exp(-dt * 12))
+      this.expr[e.name] = cur + (target - cur) * (1 - Math.exp(-dt * 22))
     }
 
     const breath = Math.sin(t * Math.PI * 2 * 0.24 * rig.breath.speed)
