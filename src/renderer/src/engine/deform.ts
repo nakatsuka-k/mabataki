@@ -190,6 +190,14 @@ export function transformPoint(
  * Back hair wraps around the head on a turn: the side turning away tucks in behind the head and the near side
  * opens up a little, instead of both sides staying as wide as in the front view.
  */
+/**
+ * Back hair is flat paint, not a shell around a head: a strong opposite parallax only pulls it out from under the
+ * front hair (its edge then shows beside the bangs). Half of the stored depth keeps the turn readable.
+ */
+function backDepth(d: number) {
+  return d * 0.5
+}
+
 function wrapBackHair(model: MbModel, p: Vec2, rx: number, ry: number, pose: Pose) {
   const rig = model.rig
   const C = rig.faceCenter
@@ -259,21 +267,35 @@ export function deformLayer(model: MbModel, layer: MbLayer, mesh: Mesh, pose: Po
     let ry = rest[i * 2 + 1] + shiftY
     if (localScaleY !== 1) ry = localPivotY + (ry - localPivotY) * localScaleY
     const lx = localScaleX !== 1 ? localPivotX + (rx - localPivotX) * localScaleX : rx
-    const p = transformPoint(model, layer.group, layer.depth, lx, ry, pose)
+    const depth = layer.role === 'hairBack' || layer.role === 'hairAcc' ? backDepth(layer.depth) : layer.depth
+    const p = transformPoint(model, layer.group, depth, lx, ry, pose)
     if (layer.role === 'hairBack' || layer.role === 'hairAcc') wrapBackHair(model, p, rx, ry, pose)
     if ((layer.role === 'hairFront' || layer.role === 'hairBack' || layer.role === 'hairAcc') && layer.group === 'head') {
-      // below the chin long hair lies on the shoulders and back: it follows the body there, not the head's parallax.
-      // Otherwise the side locks, the back hair and the body slide against each other and the hair shows twice,
-      // with slivers and gaps along the shoulders (physics still swings the tips)
-      const lowerH = model.rig.faceRadius.y / 1.1
-      const t = smooth(model.rig.eyeLine + lowerH * 0.7, model.rig.eyeLine + lowerH * 2.2, ry)
+      const rig = model.rig
+      const lowerH = rig.faceRadius.y / 1.1
+      const chin = rig.eyeLine + lowerH
+      // side locks hang beside the face in the same space as the back hair: from the cheek down they take the back
+      // hair's motion, so the two never slide apart (bangs over the face keep the face's motion)
+      if (layer.role === 'hairFront') {
+        const u = Math.abs((rx - rig.faceCenter.x) / rig.faceRadius.x)
+        const t = smooth(rig.eyeLine - lowerH * 0.1, rig.eyeLine + lowerH * 0.9, ry) * smooth(0.55, 0.95, u)
+        if (t > 0) {
+          const back = model.layers.find((l) => l.role === 'hairBack')
+          const q = transformPoint(model, 'head', backDepth(back?.depth ?? -0.3), lx, ry, pose)
+          wrapBackHair(model, q, rx, ry, pose)
+          p.x += (q.x - p.x) * t
+          p.y += (q.y - p.y) * t
+        }
+      }
+      // below the chin long hair lies on the shoulders and back: it eases over to the body's motion along a long
+      // stretch (a short one bends every lock at the same height), and the side locks and back hair do it together
+      const t = 0.85 * smooth(chin, chin + lowerH * 2.6, ry)
       if (t > 0) {
         const q = transformPoint(model, 'body', 0, lx, ry, pose)
         p.x += (q.x - p.x) * t
         p.y += (q.y - p.y) * t
       }
     }
-
     if (hair && chains) {
       let wsum = 0
       let dx = 0

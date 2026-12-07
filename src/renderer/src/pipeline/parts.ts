@@ -16,6 +16,8 @@ import {
   count,
   cutout,
   dilate,
+  fillHoles,
+  distanceFrom,
   erode,
   gaussField,
   or,
@@ -510,16 +512,51 @@ export async function buildFromParts(input: PartsInput, progress: Progress = () 
           // crown of the back hair never peeks out above the bangs
           const margin = Math.max(3, Math.round(rig.faceRadius.x * 0.15))
           const fm = alphaMask(front, 128)
-          const fIn = erode(fm, w, h, margin)
-          // fades out over the temples so no straight-edged chunk is left beside the head
-          const yEnd = Math.round(eyeLine + lowerH * 0.3)
-          for (let y = 0; y < yEnd; y++)
-            for (let x = 0; x < w; x++) {
-              const i = y * w + x
-              if (!fIn[i] && !(Nm[i] && !hairO[i]) && (y < eyeLine || Math.abs(x - faceCx) < faceW * (0.62 + (0.2 * (yEnd - y)) / (yEnd - eyeLine)))) z[i] = 0
+          // down to the cheeks the front hair is the outline everywhere near it: back hair sticking out past it there
+          // shows as a loose tab beside the head once the head turns. Hair standing well clear of the front hair (a
+          // twin tail) keeps its own outline.
+          // Below the eyes the allowance past the front hair grows smoothly, so the outline has no step.
+          // Over the crown: a margin inside the front hair's outline (signed distance). From the temples down: only
+          // the outer side is limited, per row, to the front hair's outermost pixel plus an allowance that grows
+          // smoothly past the chin; gaps between face and side locks keep their back hair.
+          const yCrown = Math.round(eyeLine - lowerH * 0.3)
+          const yEnd = Math.round(eyeLine + lowerH * 2.0)
+          // the front hair's silhouette with the gaps between its strands closed: back hair stays under those gaps
+          const fs = fillHoles(close(fm, w, h, Math.max(3, Math.round(margin * 0.6))), w, h)
+          const dOut = distanceFrom(fs, w, h)
+          const notF = new Uint8Array(n)
+          for (let i = 0; i < n; i++) notF[i] = fs[i] ? 0 : 1
+          const dIn = distanceFrom(notF, w, h)
+          const near = dilate(fm, w, h, margin * 4)
+          for (let y = 0; y < yEnd; y++) {
+            if (y < yCrown) {
+              for (let x = 0; x < w; x++) {
+                const i = y * w + x
+                if (!near[i] || (Nm[i] && !hairO[i])) continue
+                if ((fs[i] ? -dIn[i] : dOut[i]) > -margin) z[i] = 0
+              }
+              continue
             }
+            let xl = -1
+            let xr = -1
+            for (let x = Math.max(0, Math.round(faceCx - faceW * 1.6)); x < Math.min(w, Math.round(faceCx + faceW * 1.6)); x++)
+              if (fs[y * w + x]) {
+                if (xl < 0) xl = x
+                xr = x
+              }
+            if (xl < 0) continue
+            // continuous with the crown rule: a margin inside at the temples, flush around the chin, then outward
+            const t = Math.min(1, Math.max(0, (y - yCrown) / (yEnd - yCrown)))
+            const allow = -margin + margin * 8 * t * t * (3 - 2 * t)
+            for (let x = 0; x < w; x++) if (x < xl - allow || x > xr + allow) z[y * w + x] = 0
+          }
         }
         clip(back, z)
+        // crumbs the clipping left floating outside the hair
+        const bm = alphaMask(back, 64)
+        const bc = components(bm, w, h)
+        const small = new Set(bc.comps.filter((c) => c.area < n * 0.002).map((c) => c.label))
+        if (small.size) for (let i = 0; i < n; i++) if (small.has(bc.labels[i])) back.data[i * 4 + 3] = 0
       }
       notes.push('hair-clipped')
     }
