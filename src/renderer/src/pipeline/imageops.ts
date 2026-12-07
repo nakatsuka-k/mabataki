@@ -1036,3 +1036,134 @@ export function flatten(img: Img, rgb: [number, number, number]): Img {
   }
   return out
 }
+
+/**
+ * Colour correction that makes a drawn part match the illustration where both show the same thing.
+ * Image models redraw a part on a key backdrop with a slight cast (silver hair comes back teal, dark purple
+ * lineart comes back neutral grey). Measured pixel by pixel on the registered overlap, only where the two agree
+ * in brightness (same content, not a misregistered edge or backdrop showing between strands), as a median colour
+ * offset per brightness band. `region` = pixels where the illustration shows this part. Null = too little overlap.
+ */
+export type ColourFix = Float32Array[]
+
+const BANDS = 16
+const luma8 = (r: number, g: number, b: number) => 0.299 * r + 0.587 * g + 0.114 * b
+
+export function colourCurves(part: Img, original: Img, region: Mask): ColourFix | null {
+  const { w, h } = part
+  const n = w * h
+  const inner = erode(region, w, h, 2)
+  const diffs: number[][][] = Array.from({ length: BANDS }, () => [[], [], []])
+  let m = 0
+  for (let i = 0; i < n; i += 2) {
+    const j = i * 4
+    if (!inner[i] || part.data[j + 3] < 250 || original.data[j + 3] < 250) continue
+    const lp = luma8(part.data[j], part.data[j + 1], part.data[j + 2])
+    const lo = luma8(original.data[j], original.data[j + 1], original.data[j + 2])
+    if (Math.abs(lp - lo) > 18) continue
+    // a different colour at the same brightness is different content (a red ribbon over black hair), not a cast
+    let far = false
+    for (let c = 0; c < 3; c++) if (Math.abs(original.data[j + c] - part.data[j + c]) > 40) far = true
+    if (far) continue
+    const b = Math.min(BANDS - 1, Math.floor((lp / 256) * BANDS))
+    for (let c = 0; c < 3; c++) diffs[b][c].push(original.data[j + c] - part.data[j + c])
+    m++
+  }
+  if (m < 800) return null
+  const med = (a: number[]) => (a.sort((p, q) => p - q), a[a.length >> 1])
+  const off = [0, 1, 2].map(() => new Float32Array(BANDS))
+  const wt = new Float32Array(BANDS)
+  for (let b = 0; b < BANDS; b++) {
+    const k = diffs[b][0].length
+    wt[b] = Math.min(1, k / 400)
+    if (k >= 40) for (let c = 0; c < 3; c++) off[c][b] = med(diffs[b][c])
+  }
+  // bands with few samples lean on their neighbours, then on no change; a cast is small: clamp it
+  return [0, 1, 2].map((c) => {
+    const lut = new Float32Array(256)
+    const sm = new Float32Array(BANDS)
+    for (let b = 0; b < BANDS; b++) {
+      let s = 0
+      let ws = 0
+      for (let d = -2; d <= 2; d++) {
+        const u = b + d
+        if (u < 0 || u >= BANDS) continue
+        const q = wt[u] * (1 - Math.abs(d) / 3)
+        s += off[c][u] * q
+        ws += q
+      }
+      sm[b] = ws > 0 ? (s / ws) * Math.min(1, ws) : 0
+      // a cast is small, and smaller on dark colours (+10 on near-black lineart reads as a coloured outline)
+      const lim = Math.min(16, 3 + ((b + 0.5) / BANDS) * 256 * 0.2)
+      sm[b] = Math.max(-lim, Math.min(lim, sm[b]))
+    }
+    for (let v = 0; v < 256; v++) {
+      const f = Math.min(BANDS - 1, Math.max(0, (v / 256) * BANDS - 0.5))
+      const b0 = Math.floor(f)
+      const b1 = Math.min(BANDS - 1, b0 + 1)
+      lut[v] = sm[b0] * (1 - (f - b0)) + sm[b1] * (f - b0)
+    }
+    return lut
+  })
+}
+
+export function applyCurves(img: Img, fix: ColourFix | null): Img {
+  if (!fix) return img
+  const d = img.data
+  for (let i = 0; i < img.w * img.h; i++) {
+    const j = i * 4
+    if (!d[j + 3]) continue
+    const l = Math.min(255, Math.round(luma8(d[j], d[j + 1], d[j + 2])))
+    d[j] = Math.min(255, Math.max(0, d[j] + fix[0][l]))
+    d[j + 1] = Math.min(255, Math.max(0, d[j + 1] + fix[1][l]))
+    d[j + 2] = Math.min(255, Math.max(0, d[j + 2] + fix[2][l]))
+  }
+  return img
+}
+
+/** Share of region pixels in which the key hue dominates (green hair, a magenta ribbon). */
+export function keyShare(img: Img, region: Mask, key: KeyColour): number {
+  let k = 0
+  let m = 0
+  const d = img.data
+  for (let i = 0; i < img.w * img.h; i++) {
+    if (!region[i]) continue
+    const j = i * 4
+    const dom = key === 'green' ? d[j + 1] - Math.max(d[j], d[j + 2]) : Math.min(d[j], d[j + 2]) - d[j + 1]
+    m++
+    if (dom > 25) k++
+  }
+  return m ? k / m : 0
+}
+
+/**
+ * Despill over the whole part. keyOut only despills near the backdrop it can reach; a model also draws thin
+ * gaps between strands as dark key-tinted lines that no backdrop path reaches. Only for parts whose
+ * counterpart in the illustration has no key colour in it.
+ */
+export function despillAll(img: Img, key: KeyColour, original?: Img): Img {
+  const d = img.data
+  const { w, h } = img
+  // key-coloured details the illustration really has (green eyes, a green button) are kept, with a margin
+  let keep: Mask | null = null
+  if (original) {
+    const m = new Uint8Array(w * h)
+    const o = original.data
+    for (let i = 0; i < w * h; i++) {
+      const j = i * 4
+      const dom = key === 'green' ? o[j + 1] - Math.max(o[j], o[j + 2]) : Math.min(o[j], o[j + 2]) - o[j + 1]
+      if (dom > 18) m[i] = 1
+    }
+    keep = dilate(m, w, h, 4)
+  }
+  for (let i = 0; i < w * h; i++) {
+    const j = i * 4
+    if (!d[j + 3] || (keep && keep[i])) continue
+    if (key === 'green') d[j + 1] = Math.min(d[j + 1], (d[j] + d[j + 2]) / 2)
+    else {
+      const ex = Math.min(d[j], d[j + 2]) - d[j + 1]
+      if (ex > 0) (d[j] -= ex), (d[j + 2] -= ex)
+    }
+  }
+  return img
+}

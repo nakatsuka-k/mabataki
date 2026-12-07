@@ -10,6 +10,9 @@ export interface Pose {
   eyeR: number
   mouth: number
   mouthWide: number
+  /** -1..1, > 0 irises to the viewer's right / down */
+  gazeX: number
+  gazeY: number
   bodyRoll: number // radians
   bodyX: number // px
   breath: number // -1..1
@@ -74,7 +77,9 @@ export class Animator {
   private prevRoot = new Map<string, Vec2[]>()
   private voiceWasQuiet = true
   private quietTime = 0
-  private smoothed = { yaw: 0, pitch: 0, roll: 0, mouth: 0, mouthWide: 0, eyeL: 1, eyeR: 1, bodyX: 0 }
+  private smoothed = { yaw: 0, pitch: 0, roll: 0, mouth: 0, mouthWide: 0, eyeL: 1, eyeR: 1, bodyX: 0, gazeX: 0, gazeY: 0 }
+  // idle eye darts (saccades): a fixation target that jumps every 0.6-3 s, plus a small drift
+  private dart = { x: 0, y: 0, next: 1.5 }
 
   constructor(model: MbModel, input: InputParams) {
     this.model = model
@@ -145,6 +150,26 @@ export class Animator {
     s.mouthWide += ((inp.mouthWide ?? 0) - s.mouthWide) * (1 - Math.exp(-dt * 18))
     s.eyeL += (inp.eyeL - s.eyeL) * (1 - Math.exp(-dt * 40))
     s.eyeR += (inp.eyeR - s.eyeR) * (1 - Math.exp(-dt * 40))
+
+    // --- Gaze: eyes jump fast (saccades ~40 ms), then hold; idle darts when nothing drives them ---
+    let gx = inp.gazeX ?? 0
+    let gy = inp.gazeY ?? 0
+    if (!inp.gazeTracked && this.autoIdle) {
+      const d = this.dart
+      d.next -= dt
+      if (d.next <= 0) {
+        // mostly back near the centre, sometimes a glance to the side; leads the head's idle turn a little
+        const glance = Math.random() < 0.3
+        d.x = glance ? (Math.random() < 0.5 ? -1 : 1) * (0.5 + Math.random() * 0.4) : (Math.random() - 0.5) * 0.35
+        d.y = glance ? (Math.random() - 0.5) * 0.5 : (Math.random() - 0.5) * 0.2
+        d.next = glance ? 0.5 + Math.random() * 0.9 : 0.8 + Math.random() * 2.4
+      }
+      gx = clamp(gx + d.x * rig.idle.motion, -1, 1)
+      gy = clamp(gy + d.y * rig.idle.motion, -1, 1)
+    }
+    const kg = 1 - Math.exp(-dt * (inp.gazeTracked ? 25 : 45))
+    s.gazeX += (gx - s.gazeX) * kg
+    s.gazeY += (gy - s.gazeY) * kg
 
     // --- Idle motion ---
     const idle = this.autoIdle ? rig.idle.motion * (this.trackedHead ? 0.25 : 1) : 0
@@ -282,6 +307,8 @@ export class Animator {
       eyeR: clamp(eyeR, 0, 1),
       mouth: clamp(s.mouth, 0, 1),
       mouthWide: clamp(s.mouthWide, -1, 1),
+      gazeX: clamp(s.gazeX, -1, 1),
+      gazeY: clamp(s.gazeY, -1, 1),
       bodyRoll: (clamp(bodyRollN, -2, 2) * 2.2 * rig.body.sway * Math.PI) / 180,
       bodyX,
       breath: breath * rig.breath.amount,

@@ -31,6 +31,9 @@ export interface FaceFrame {
   mouth: number
   smile: number
   bodyX: number
+  /** -1..1, > 0 = the avatar's irises go to the viewer's right / down */
+  gazeX: number
+  gazeY: number
   found: boolean
 }
 
@@ -48,7 +51,9 @@ export class FaceTracker {
     eyeL: new OneEuro(3, 0.3),
     eyeR: new OneEuro(3, 0.3),
     mouth: new OneEuro(3, 0.3),
-    bodyX: new OneEuro(0.8, 0.02)
+    bodyX: new OneEuro(0.8, 0.02),
+    gazeX: new OneEuro(1.5, 0.4),
+    gazeY: new OneEuro(1.5, 0.4)
   }
   private zero = { yaw: 0, pitch: 0, roll: 0, x: 0.5 }
   private raw = { yaw: 0, pitch: 0, roll: 0, x: 0.5 }
@@ -124,7 +129,7 @@ export class FaceTracker {
     const bs = res.faceBlendshapes?.[0]?.categories
     const lm = res.faceLandmarks?.[0]
     if (!m || !bs || !lm) {
-      this.onFrame({ yaw: 0, pitch: 0, roll: 0, eyeL: 1, eyeR: 1, mouth: 0, smile: 0, bodyX: 0, found: false })
+      this.onFrame({ yaw: 0, pitch: 0, roll: 0, eyeL: 1, eyeR: 1, mouth: 0, smile: 0, bodyX: 0, gazeX: 0, gazeY: 0, found: false })
       return
     }
     // column-major 4x4; third column is the face's forward axis in camera space
@@ -152,6 +157,13 @@ export class FaceTracker {
       mouth: this.f.mouth.filter(clamp((g('jawOpen') - 0.04) / 0.42, 0, 1), dt),
       smile: (g('mouthSmileLeft') + g('mouthSmileRight')) / 2,
       bodyX: this.f.bodyX.filter(clamp(s * -(cx - this.zero.x) * 3, -1, 1), dt),
+      // blendshapes are named from the user's side: looking to the user's left = left eye out + right eye in.
+      // In the mirror the avatar looks to the viewer's left for that; unmirrored, to the viewer's right.
+      gazeX: this.f.gazeX.filter(
+        clamp((this.mirror ? -1 : 1) * ((g('eyeLookOutLeft') + g('eyeLookInRight') - g('eyeLookInLeft') - g('eyeLookOutRight')) / 2) * 1.8, -1, 1),
+        dt
+      ),
+      gazeY: this.f.gazeY.filter(clamp(((g('eyeLookDownLeft') + g('eyeLookDownRight') - g('eyeLookUpLeft') - g('eyeLookUpRight')) / 2) * 1.6, -1, 1), dt),
       found: true
     }
     this.onFrame(out)

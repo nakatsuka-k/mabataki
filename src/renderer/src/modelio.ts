@@ -79,7 +79,7 @@ export async function importMbtk(bytes: Uint8Array) {
 export async function exportPsd(model: MbModel) {
   const { writePsd } = await import('ag-psd')
   const roleName: Record<string, string> = {
-    body: 'body', hairBack: 'hair_back', face: 'face', eye: 'eye', eyeClosed: 'eye_closed', mouth: 'mouth',
+    body: 'body', hairBack: 'hair_back', face: 'face', eye: 'eye', eyeClosed: 'eye_closed', eyeMask: 'eye_white_mask', iris: 'iris', mouth: 'mouth',
     mouthHalf: 'mouth_half', mouthOpen: 'mouth_open', expression: 'expression', hairFront: 'hair_front', extra: 'extra'
   }
   const children = []
@@ -96,7 +96,7 @@ export async function exportPsd(model: MbModel) {
       top: l.rect.y,
       left: l.rect.x,
       canvas: c,
-      hidden: l.role === 'eyeClosed' || l.role === 'mouthHalf' || l.role === 'mouthOpen' || l.role === 'expression'
+      hidden: l.role === 'eyeClosed' || l.role === 'eyeMask' || l.role === 'mouthHalf' || l.role === 'mouthOpen' || l.role === 'expression'
     })
   }
   const psd = { width: model.width, height: model.height, children }

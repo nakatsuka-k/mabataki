@@ -74,6 +74,8 @@ export interface BuildInput {
   eyesClosed?: Img
   mouthOpen?: Img
   mouthHalf?: Img
+  /** Eyes with the irises removed (empty whites): the iris becomes a layer that moves with the gaze. */
+  eyesEmpty?: Img
   expressions?: { name: string; img: Img }[]
   analysis?: Analysis
 }
@@ -701,6 +703,7 @@ export async function buildModel(input: BuildInput, progress: Progress = () => {
   const closedV = input.eyesClosed ? alignVariant(O, input.eyesClosed) : null
   const openV = input.mouthOpen ? alignVariant(O, input.mouthOpen) : null
   const halfV = input.mouthHalf ? alignVariant(O, input.mouthHalf) : null
+  const emptyV = input.eyesEmpty ? alignVariant(O, input.eyesEmpty) : null
   const dClosed = closedV ? diffMask(O, closedV, 26) : null
   const frontD = dilate(hairFront, w, h, 1)
 
@@ -1000,6 +1003,17 @@ export async function buildModel(input: BuildInput, progress: Progress = () => {
   })
   eyeRegions.forEach((reg, i) => {
     const side = i === 0 ? 'L' : 'R'
+    const g = emptyV ? splitIris(C, emptyV, reg, w, h) : null
+    if (g) {
+      // eye socket with an empty white, the white as a stencil mask, the iris on top clipped to it
+      push(side === 'L' ? '目（左）' : '目（右）', 'eye', 'head', g.socket, overlayAlpha(reg), 0.28, { side })
+      const hard = new Float32Array(n)
+      for (let k = 0; k < n; k++) hard[k] = g.white[k]
+      push(side === 'L' ? '白目（左）' : '白目（右）', 'eyeMask', 'head', g.socket, hard, 0.28, { side })
+      push(side === 'L' ? '瞳（左）' : '瞳（右）', 'iris', 'head', g.irisImg, smoothAlpha(g.iris, w, h, 0.8, 2), 0.28, { side })
+      return
+    }
+    if (emptyV) notes.push('iris-split-failed:' + side)
     push(side === 'L' ? '目（左）' : '目（右）', 'eye', 'head', C, overlayAlpha(reg), 0.28, { side })
   })
   if (mouthRegion) {
@@ -1029,6 +1043,72 @@ export async function buildModel(input: BuildInput, progress: Progress = () => {
   progress('done', 1)
 
   return { width: w, height: h, layers, rig, labels: lab, character: C, notes }
+}
+
+/**
+ * Splits one open eye into socket / white / iris using the "empty eyes" variant: the iris is what changed and turned
+ * white. The iris is completed upward (the lid hides its top) so a downward glance shows no flat cut.
+ */
+function splitIris(C: Img, E: Img, reg: Mask, w: number, h: number): { socket: Img; white: Mask; iris: Mask; irisImg: Img } | null {
+  const n = w * h
+  // skin around the eye: pale anime skin is almost white, so the white of the eye is told apart from it by colour
+  const ring = sub(dilate(reg, w, h, 4), reg)
+  const sk: number[][] = [[], [], []]
+  for (let i = 0; i < n; i++) if (ring[i] && C.data[i * 4 + 3] > 200) for (let c = 0; c < 3; c++) sk[c].push(C.data[i * 4 + c])
+  const skin = sk.map((a) => (a.length ? a.sort((p, q) => p - q)[a.length >> 1] : 255))
+  const whiteish = new Uint8Array(n)
+  for (let i = 0; i < n; i++) {
+    if (!reg[i]) continue
+    const j = i * 4
+    const r = E.data[j]
+    const g = E.data[j + 1]
+    const b = E.data[j + 2]
+    const mx = Math.max(r, g, b)
+    const fromSkin = Math.abs(r - skin[0]) + Math.abs(g - skin[1]) + Math.abs(b - skin[2])
+    if (r * 0.3 + g * 0.59 + b * 0.11 > 140 && mx - Math.min(r, g, b) < 70 && fromSkin > 36) whiteish[i] = 1
+  }
+  const d = and(and(diffMask(C, E, 30), reg), dilate(whiteish, w, h, 1))
+  const cc = components(close(d, w, h, 2), w, h)
+  const big = cc.comps.sort((a, b) => b.area - a.area)[0]
+  const regN = count(reg)
+  if (!big || big.area < 30 || big.area > regN * 0.8) return null
+  let iris: Mask = new Uint8Array(n)
+  for (let i = 0; i < n; i++) if (cc.labels[i] === big.label) iris[i] = 1
+  iris = fillHoles(iris, w, h)
+  // white = the empty eye's white plus where the iris was, one blob, 1px over the lash line for the iris's soft edge
+  let white = close(or(whiteish, iris), w, h, 1)
+  {
+    const wc = components(white, w, h)
+    const keep = new Set<number>()
+    for (let i = 0; i < n; i++) if (iris[i] && wc.labels[i]) keep.add(wc.labels[i])
+    white = new Uint8Array(n)
+    for (let i = 0; i < n; i++) if (keep.has(wc.labels[i])) white[i] = 1
+  }
+  white = and(dilate(white, w, h, 1), reg)
+  // socket: the illustration everywhere except the white, which comes from the empty eyes (keeps the lashes and
+  // skin exactly as drawn even when the model touched them up)
+  const socket = cloneImg(C)
+  const soft = smoothAlpha(dilate(white, w, h, 1), w, h, 0.8, 2)
+  for (let i = 0; i < n; i++) {
+    const t = soft[i]
+    if (!t) continue
+    const j = i * 4
+    for (let c = 0; c < 3; c++) socket.data[j + c] = C.data[j + c] * (1 - t) + E.data[j + c] * t
+    socket.data[j + 3] = Math.max(C.data[j + 3], 255 * t)
+  }
+  // iris completed to an ellipse: width from the visible iris, centre placed so the visible bottom stays put
+  const bb = bbox(iris, w, h)!
+  const rx = bb.w / 2
+  const ry = Math.max(bb.h / 2, rx * 1.12)
+  const cx = bb.x + rx
+  const cy = bb.y + bb.h - ry
+  const ell = ellipseMask(w, h, cx, cy, rx, ry)
+  const ext = or(iris, ell)
+  const irisImg = cloneImg(C)
+  const known = erode(iris, w, h, 1)
+  if (count(known) > 10) pushPull(irisImg, known, sub(ext, known))
+  for (let i = 0; i < n; i++) if (ext[i]) irisImg.data[i * 4 + 3] = 255
+  return { socket, white, iris: ext, irisImg }
 }
 
 /** Debug visual of the label map (for the build screen). */

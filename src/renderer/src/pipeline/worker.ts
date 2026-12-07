@@ -10,6 +10,7 @@ export type WorkerRequest =
       eyesClosed?: Blob
       mouthOpen?: Blob
       mouthHalf?: Blob
+      eyesEmpty?: Blob
       expressions: { name: string; blob: Blob }[]
       analysis?: Analysis
       parts?: { key: 'green' | 'magenta'; nohair: Blob; hairFront?: Blob; hairBack?: Blob; body?: Blob; partmapOrig?: Blob }
@@ -44,6 +45,7 @@ self.onmessage = async (e: MessageEvent<WorkerRequest>) => {
         eyesClosed: await dec(req.eyesClosed),
         mouthOpen: await dec(req.mouthOpen),
         mouthHalf: await dec(req.mouthHalf),
+        eyesEmpty: await dec(req.eyesEmpty),
         expressions: await Promise.all(req.expressions.map(async (x) => ({ name: x.name, img: (await dec(x.blob))! }))),
         analysis: req.analysis
       }

@@ -19,9 +19,11 @@ uniform sampler2D uTex;
 uniform float uAlpha;
 uniform vec3 uTint;
 uniform float uTintAmt;
+uniform float uCut;
 out vec4 o;
 void main() {
   vec4 c = texture(uTex, vUv);
+  if (c.a < uCut) discard;
   c.rgb = mix(c.rgb, uTint * c.a, uTintAmt);
   o = c * uAlpha;
 }`
@@ -46,7 +48,15 @@ export interface ViewState {
 export class Renderer {
   readonly gl: WebGL2RenderingContext
   private prog: WebGLProgram
-  private loc: { pos: number; uv: number; view: WebGLUniformLocation; alpha: WebGLUniformLocation; tint: WebGLUniformLocation; tintAmt: WebGLUniformLocation }
+  private loc: {
+    pos: number
+    uv: number
+    view: WebGLUniformLocation
+    alpha: WebGLUniformLocation
+    tint: WebGLUniformLocation
+    tintAmt: WebGLUniformLocation
+    cut: WebGLUniformLocation
+  }
   private textures = new Map<string, WebGLTexture>()
   private layers = new Map<string, GpuLayer>()
   private model: MbModel | null = null
@@ -55,7 +65,7 @@ export class Renderer {
   soloLayer: string | null = null
 
   constructor(readonly canvas: HTMLCanvasElement) {
-    const gl = canvas.getContext('webgl2', { premultipliedAlpha: true, alpha: true, antialias: true, preserveDrawingBuffer: true })
+    const gl = canvas.getContext('webgl2', { premultipliedAlpha: true, alpha: true, antialias: true, preserveDrawingBuffer: true, stencil: true })
     if (!gl) throw new Error('WebGL2 is not available')
     this.gl = gl
     const compile = (type: number, src: string) => {
@@ -77,7 +87,8 @@ export class Renderer {
       view: gl.getUniformLocation(p, 'uView')!,
       alpha: gl.getUniformLocation(p, 'uAlpha')!,
       tint: gl.getUniformLocation(p, 'uTint')!,
-      tintAmt: gl.getUniformLocation(p, 'uTintAmt')!
+      tintAmt: gl.getUniformLocation(p, 'uTintAmt')!,
+      cut: gl.getUniformLocation(p, 'uCut')!
     }
   }
 
@@ -197,7 +208,8 @@ export class Renderer {
     gl.viewport(0, 0, this.canvas.width, this.canvas.height)
     const [r, g, b, a] = this.background
     gl.clearColor(r * a, g * a, b * a, a)
-    gl.clear(gl.COLOR_BUFFER_BIT)
+    gl.clearStencil(0)
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.STENCIL_BUFFER_BIT)
     if (!model) return
     gl.useProgram(this.prog)
     gl.enable(gl.BLEND)
@@ -208,8 +220,12 @@ export class Renderer {
     const sy = (-2 * view.zoom) / ch
     gl.uniform4f(this.loc.view, sx, sy, -view.cx * sx, -view.cy * sy)
     gl.activeTexture(gl.TEXTURE0)
+    gl.uniform1f(this.loc.cut, 0)
     for (const layer of model.layers) {
       if (this.soloLayer && this.soloLayer !== layer.id) continue
+      // eye-white masks are never seen: they mark the stencil the irises are clipped to (soloing shows them)
+      const mask = layer.role === 'eyeMask' && !this.soloLayer
+      const clipped = layer.role === 'iris' && !this.soloLayer
       const alpha = this.soloLayer ? 1 : layerAlpha(layer, pose, model)
       if (alpha <= 0.002) continue
       const gpu = this.layers.get(layer.id)
@@ -224,7 +240,23 @@ export class Renderer {
       gl.uniform3f(this.loc.tint, 1.0, 0.36, 0.12)
       gl.uniform1f(this.loc.tintAmt, hl ? 0.45 : 0)
       gl.bindVertexArray(gpu.vao)
+      if (mask) {
+        gl.enable(gl.STENCIL_TEST)
+        gl.stencilFunc(gl.ALWAYS, 1, 0xff)
+        gl.stencilOp(gl.KEEP, gl.KEEP, gl.REPLACE)
+        gl.colorMask(false, false, false, false)
+        gl.uniform1f(this.loc.cut, 0.5)
+      } else if (clipped) {
+        gl.enable(gl.STENCIL_TEST)
+        gl.stencilFunc(gl.EQUAL, 1, 0xff)
+        gl.stencilOp(gl.KEEP, gl.KEEP, gl.KEEP)
+      }
       gl.drawElements(gl.TRIANGLES, gpu.count, gpu.indexType, 0)
+      if (mask || clipped) {
+        gl.disable(gl.STENCIL_TEST)
+        gl.colorMask(true, true, true, true)
+        gl.uniform1f(this.loc.cut, 0)
+      }
     }
     gl.bindVertexArray(null)
   }

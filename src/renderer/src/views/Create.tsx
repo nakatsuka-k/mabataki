@@ -12,6 +12,7 @@ const STEP_LABEL: Record<StepId, string> = {
   hairParts: '前髪・後ろ髪・体を1枚ずつ描く',
   partmap: 'パーツの色分けマップ',
   eyesClosed: '目を閉じた差分',
+  eyesEmpty: '瞳をとった目（視線用）',
   mouthOpen: '口を開けた差分',
   mouthHalf: '口の半開き差分',
   expressions: '表情差分',
@@ -54,7 +55,7 @@ export default function Create() {
 
   const hasAnalysisKey = !!keys?.anthropic.set || !!keys?.gemini.set
   const hasImageKey = !!keys?.gemini.set || !!keys?.openai.set
-  const imageCalls = useImageAI ? 3 + (parts ? 5 : 0) + (mouthHalf ? 1 : 0) + exprs.length : 0
+  const imageCalls = useImageAI ? 4 + (parts ? 5 : 0) + (mouthHalf ? 1 : 0) + exprs.length : 0
 
   const start = async () => {
     if (!createFile || started.current) return
@@ -103,8 +104,8 @@ export default function Create() {
     }
   }
 
-  const order: StepId[] = ['prepare', 'analyze', 'nohair', 'hairParts', 'partmap', 'eyesClosed', 'mouthOpen', 'mouthHalf', 'expressions', 'build', 'save']
-  const PREVIEW_LABEL: Record<string, string> = { nohair: '髪なし', hairFront: '前髪', hairBack: '後ろ髪', body: '体', partmapOrig: '髪の範囲', partmap: '色分け', eyesClosed: '目閉じ', mouthOpen: '口開き', mouthHalf: '半開き', expression: '表情' }
+  const order: StepId[] = ['prepare', 'analyze', 'nohair', 'hairParts', 'partmap', 'eyesClosed', 'eyesEmpty', 'mouthOpen', 'mouthHalf', 'expressions', 'build', 'save']
+  const PREVIEW_LABEL: Record<string, string> = { nohair: '髪なし', hairFront: '前髪', hairBack: '後ろ髪', body: '体', partmapOrig: '髪の範囲', partmap: '色分け', eyesClosed: '目閉じ', eyesEmpty: '瞳なし', mouthOpen: '口開き', mouthHalf: '半開き', expression: '表情' }
 
   return (
     <div className="create">

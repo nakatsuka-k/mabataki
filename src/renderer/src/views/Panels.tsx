@@ -13,6 +13,8 @@ const ROLE_LABEL: Record<LayerRole, string> = {
   face: '顔',
   eye: '目',
   eyeClosed: '目閉じ',
+  eyeMask: '白目（瞳の範囲）',
+  iris: '瞳',
   mouth: '口',
   mouthHalf: '口・半開き',
   mouthOpen: '口・開き',

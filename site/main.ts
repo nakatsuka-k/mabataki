@@ -29,17 +29,19 @@ async function hero(model: MbModel) {
   player.start()
 
   // look at the cursor, wherever it is on the page
-  const target = { yaw: 0, pitch: 0 }
+  const target = { yaw: 0, pitch: 0, on: false }
   window.addEventListener('pointermove', (e) => {
     const r = stage.getBoundingClientRect()
     const cx = r.left + r.width / 2
     const cy = r.top + r.height * 0.3
     target.yaw = clamp((e.clientX - cx) / (window.innerWidth * 0.45), -1, 1)
     target.pitch = clamp((e.clientY - cy) / (window.innerHeight * 0.6), -1, 1)
+    target.on = true
   })
   document.addEventListener('pointerleave', () => {
     target.yaw = 0
     target.pitch = 0
+    target.on = false
   })
 
   // a little speech now and then, so the lip sync is visible without a microphone
@@ -54,8 +56,12 @@ async function hero(model: MbModel) {
     }
     const talking = now < talkUntil
     player.input.mouth = talking ? clamp(0.5 + 0.5 * Math.sin(now / 70) * Math.sin(now / 173), 0, 1) * 0.9 : 0
-    player.input.yaw = target.yaw
-    player.input.pitch = target.pitch
+    // the eyes lead, the head follows part of the way
+    player.input.yaw = target.yaw * 0.65
+    player.input.pitch = target.pitch * 0.65
+    player.input.gazeX = target.yaw
+    player.input.gazeY = target.pitch * 0.8
+    player.input.gazeTracked = target.on
     readout.yaw.textContent = pose.yaw.toFixed(2)
     readout.pitch.textContent = pose.pitch.toFixed(2)
     readout.eye.textContent = ((pose.eyeL + pose.eyeR) / 2).toFixed(2)

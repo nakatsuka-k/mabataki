@@ -37,7 +37,15 @@ so every face piece shares one source. `src/renderer/src/pipeline/parts.ts` then
 2. **Registers** it: a scale + offset fit against where the illustration's own part map has hair / a body
    (a part drawn "alone" often comes back zoomed in), then an edge-based shift.
 3. **Clips** invented hair to the illustration's hair (dilated) and the neck extension to a neck-wide column.
-4. Builds face, eyes, mouth and expressions from the hairless image with the regular builder below, and stacks
+4. **Matches colours** to the illustration: a median colour offset per brightness band, measured pixel by pixel
+   where the part and the illustration show the same thing (image models add a cast: silver hair comes back teal,
+   purple lineart comes back grey). Hair and body parts are also despilled all over when the illustration has no
+   key colour there (a model draws thin gaps between strands as dark key-tinted lines no backdrop path reaches);
+   key-coloured details the illustration has (green eyes, a button) keep a margin.
+5. **Patches holes**: hair the illustration shows but no drawn part covers (twin tails drawn thinner, a lock moved)
+   is taken from the illustration itself, matted, and placed under the drawn part (front hair over the face/body,
+   back hair elsewhere).
+6. Builds face, eyes, mouth and expressions from the hairless image with the regular builder below, and stacks
    back hair → body → face → front hair. Parts that still lie mostly outside where they belong are redrawn once.
 
 ### Cut from the illustration (fallback, or with the option off)
@@ -57,6 +65,9 @@ colour-coded part map). Everything after that is plain TypeScript in a worker (`
    bangs; every lower layer reaches 2px under the layers above, so head turns never open seams.
 
 `tools/layer-lab` runs the same code under Node and scores halo / rim / seams for regression checks.
+`tools/recorder` renders models side by side with the real engine on a fixed, slow head-turn script
+(`MB_MODELS=<dir> npx vite --config tools/recorder/vite.config.ts`, then
+`npx electron tools/recorder/capture.cjs "http://localhost:5199/?m=a,b&t=前,後&zoom=2" <frames> 1280 720` and ffmpeg).
 
 ## Develop
 
@@ -78,3 +89,16 @@ Prior art we learned from: [Keshin2D Unlimited](https://github.com/sa2kiryo/Kesh
 [anime-segmentation](https://github.com/SkyTNT/anime-segmentation).
 
 MIT License — see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for ported code.
+
+## 改善の記録
+
+回ごとの変更と、同じテスト絵（`~/Documents/mabataki-test/pg` の g1 / c2 / c3 / c3b、AI部品はキャッシュ）での数字。
+`colerr` = 完成した合成画像と元の絵の平均色差（小さいほど元の絵に近い）。
+
+### 2026-12-07 改善1（v0.3.1）
+- 色合わせ（`colourCurves`）: AIが描いた部品の色かぶりを元の絵に合わせる。colerr g1 4.96→4.14、c3 11.6→6.8、c3b 9.5→6.1、c2 24.1→22.7
+  （c2 の残りは黒髪のツヤの描き方の違いで、色かぶりではない）
+- 全体の緑抜き（`despillAll`）: 前髪のすき間に残る暗い緑の線（c2 の目の横の緑の点）を消す。元の絵に緑がある所（緑の目など）は残す
+- 髪の穴埋め: 元の絵に髪があるのに、描いた部品が覆っていない所を元の絵の髪で埋める（c3 の頭頂の穴、c2 のツインテールの欠け 1492px）
+- 確認用の比較動画ツール `tools/recorder`
+- 直前の状態: `~/Documents/mabataki-test/r1/pre/`（parts.ts, imageops.ts）

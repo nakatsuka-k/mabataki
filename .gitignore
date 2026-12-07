@@ -7,3 +7,4 @@ src/renderer/public/mediapipe/
 *.log
 site/dist/
 __pycache__/
+tools/recorder/models/

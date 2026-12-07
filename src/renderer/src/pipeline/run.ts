@@ -3,7 +3,7 @@ import type { MbLayer, MbModel, RigConfig } from '../engine/types'
 import type { Analysis } from './build'
 import type { WorkerRequest } from './worker'
 
-export type StepId = 'prepare' | 'analyze' | 'nohair' | 'hairParts' | 'partmap' | 'eyesClosed' | 'mouthOpen' | 'mouthHalf' | 'expressions' | 'build' | 'save'
+export type StepId = 'prepare' | 'analyze' | 'nohair' | 'hairParts' | 'partmap' | 'eyesClosed' | 'eyesEmpty' | 'mouthOpen' | 'mouthHalf' | 'expressions' | 'build' | 'save'
 export type StepState = 'idle' | 'running' | 'done' | 'skipped' | 'error'
 
 export interface RunOptions {
@@ -243,12 +243,13 @@ export async function runPipeline(file: Blob, opts: RunOptions, cb: RunCallbacks
     imageJobs.push(
       { id: 'partmap', kind: 'partmap', src: editSrc },
       { id: 'eyesClosed', kind: 'eyesClosed', src: editSrc },
+      { id: 'eyesEmpty', kind: 'eyesEmpty', src: editSrc },
       { id: 'mouthOpen', kind: 'mouthOpen', src: editSrc }
     )
     if (opts.mouthHalf) imageJobs.push({ id: 'mouthHalf', kind: 'mouthHalf', src: editSrc })
     for (const e of opts.expressions) imageJobs.push({ id: 'expressions', kind: 'expression', expr: e, src: editSrc })
   } else {
-    for (const s of ['partmap', 'eyesClosed', 'mouthOpen', 'mouthHalf', 'expressions'] as StepId[]) cb.step(s, 'skipped')
+    for (const s of ['partmap', 'eyesClosed', 'eyesEmpty', 'mouthOpen', 'mouthHalf', 'expressions'] as StepId[]) cb.step(s, 'skipped')
   }
   if (!opts.mouthHalf && opts.useImageAI) cb.step('mouthHalf', 'skipped')
   if (!opts.expressions.length && opts.useImageAI) cb.step('expressions', 'skipped')
@@ -303,6 +304,7 @@ export async function runPipeline(file: Blob, opts: RunOptions, cb: RunCallbacks
         eyesClosed: variants.eyesClosed,
         mouthOpen: variants.mouthOpen,
         mouthHalf: variants.mouthHalf,
+        eyesEmpty: variants.eyesEmpty,
         expressions: exprBlobs,
         analysis,
         parts: usingParts

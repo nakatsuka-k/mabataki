@@ -5,11 +5,16 @@
 import type { MbLayer } from '../engine/types'
 import { buildModel, classify, L, majority, type BuildInput, type BuildResult, type BuiltLayer } from './build'
 import {
+  applyCurves,
+  despillAll,
+  keyShare,
   bbox,
+  colourCurves,
   close,
   count,
   cutout,
   dilate,
+  erode,
   gaussField,
   or,
   smoothAlpha,
@@ -17,8 +22,11 @@ import {
   flatten,
   keyOut,
   makeImg,
+  matte,
+  components,
   resizeImg,
   shiftImg,
+  type ColourFix,
   type Img,
   type KeyColour,
   type Mask
@@ -243,7 +251,7 @@ function composite(w: number, h: number, layers: BuiltLayer[]): Img {
   const out = makeImg(w, h)
   const o = out.data
   for (const l of layers) {
-    if (l.meta.role !== 'body' && l.meta.role !== 'hairBack' && l.meta.role !== 'hairFront' && l.meta.role !== 'face' && l.meta.role !== 'eye' && l.meta.role !== 'mouth' && l.meta.role !== 'hairAcc') continue
+    if (l.meta.role !== 'body' && l.meta.role !== 'hairBack' && l.meta.role !== 'hairFront' && l.meta.role !== 'face' && l.meta.role !== 'eye' && l.meta.role !== 'iris' && l.meta.role !== 'mouth' && l.meta.role !== 'hairAcc') continue
     const { x: rx, y: ry } = l.meta.rect
     const s = l.img
     for (let y = 0; y < s.h; y++)
@@ -286,11 +294,19 @@ export async function buildFromParts(input: PartsInput, progress: Progress = () 
     if (count(fgO) < n * 0.02) fgO = null
   }
   const N = registerPart(O, input.nohair, input.key, refO, fgO && hairO ? { allow: dilate(fgO, w, h, 3), cover: fgO } : undefined, notes, 'nohair')
+  // the part colours follow the illustration where both show the same pixels (image models add a cast)
+  let curvesN: ColourFix | null = null
+  if (fgO) {
+    const r = new Uint8Array(n)
+    for (let i = 0; i < n; i++) r[i] = fgO[i] && !(hairO && hairO[i]) ? 1 : 0
+    curvesN = colourCurves(N, O, r)
+    if (curvesN) (applyCurves(N, curvesN), notes.push('tone:nohair'))
+  }
   const refN = flatten(N, WHITE)
   // variants were drawn from the hairless image: key and register them to it (an overlay never carries backdrop)
   const onN = (v?: Img) => {
     if (!v) return v
-    const k = keyOut(resizeImg(v, w, h), input.key)
+    const k = applyCurves(keyOut(resizeImg(v, w, h), input.key), curvesN)
     const { dx, dy } = findShiftEdges(refN, flatten(k, WHITE), 10)
     return dx || dy ? shiftImg(k, dx, dy) : k
   }
@@ -303,6 +319,7 @@ export async function buildFromParts(input: PartsInput, progress: Progress = () 
       eyesClosed: onN(input.eyesClosed),
       mouthOpen: onN(input.mouthOpen),
       mouthHalf: onN(input.mouthHalf),
+      eyesEmpty: onN(input.eyesEmpty),
       expressions: input.expressions?.map((e) => ({ name: e.name, img: onN(e.img)! })),
       analysis: input.analysis
     },
@@ -321,9 +338,25 @@ export async function buildFromParts(input: PartsInput, progress: Progress = () 
   for (let i = Math.max(0, Math.round(chinY + lowerH * 0.2)) * w; i < n; i++) belowChin[i] = Nm[i]
   const B = input.body ? registerPart(O, input.body, input.key, refN, { allow: dilate(Nm, w, h, 3), cover: belowChin }, notes, 'body') : null
   const hairWhere = (behind: boolean) => (hairO ? { allow: behind ? or(dilate(hairO, w, h, 3), Nm) : dilate(hairO, w, h, 3), cover: hairO } : undefined)
-  const back = input.hairBack ? registerPart(O, input.hairBack, input.key, refO, hairWhere(true), notes, 'back') : null
-  const front = input.hairFront ? registerPart(O, input.hairFront, input.key, refO, hairWhere(false), notes, 'front') : null
+  let back = input.hairBack ? registerPart(O, input.hairBack, input.key, refO, hairWhere(true), notes, 'back') : null
+  let front = input.hairFront ? registerPart(O, input.hairFront, input.key, refO, hairWhere(false), notes, 'front') : null
   progress('parts', 0.88)
+  if (hairO) {
+    const clean = keyShare(O, hairO, input.key) < 0.05
+    for (const [P, name] of [[front, 'front'], [back, 'back']] as const) {
+      if (!P) continue
+      if (clean) despillAll(P, input.key, O)
+      const cv = colourCurves(P, O, hairO)
+      if (cv) (applyCurves(P, cv), notes.push(`tone:${name}`))
+    }
+  }
+  if (B && fgO) {
+    const r = new Uint8Array(n)
+    for (let i = 0; i < n; i++) r[i] = fgO[i] && !(hairO && hairO[i]) && i / w > chinY ? 1 : 0
+    if (keyShare(O, r, input.key) < 0.05) despillAll(B, input.key, O)
+    const cv = colourCurves(B, O, r)
+    if (cv) (applyCurves(B, cv), notes.push('tone:body'))
+  }
 
   // keep each drawn part where it can be: image models add strands (long hair on a short-haired boy, a lock
   // hanging over the face) and grow the neck into a head-sized column
@@ -363,6 +396,66 @@ export async function buildFromParts(input: PartsInput, progress: Progress = () 
         else allowed[i] = 1
       }
     clip(B, allowed)
+  }
+
+  // hair the illustration shows but no drawn part covers (the model drew twin tails thinner, or a lock in a
+  // different place) would open a hole where the illustration had hair: take those pixels from the illustration
+  // itself. Over the hairless character they go on the front hair, elsewhere on the back hair.
+  if (hairO && fgO && (front || back)) {
+    const fa = front ? alphaMask(front, 128) : new Uint8Array(n)
+    const ba = back ? alphaMask(back, 128) : new Uint8Array(n)
+    const nIn = erode(Nm, w, h, 2)
+    const gap = new Uint8Array(n)
+    const hz = erode(hairO, w, h, 1)
+    for (let i = 0; i < n; i++) if (hz[i] && !fa[i] && !(ba[i] && !nIn[i])) gap[i] = 1
+    // ignore slivers along part borders; keep real holes
+    const cc = components(gap, w, h)
+    const minA = Math.max(60, Math.round(n * 0.00012))
+    const keep = new Set(cc.comps.filter((c) => c.area >= minA).map((c) => c.label))
+    let gapN = 0
+    for (let i = 0; i < n; i++) {
+      gap[i] = keep.has(cc.labels[i]) ? 1 : 0
+      gapN += gap[i]
+    }
+    if (gapN > 0) {
+      const mt = matte(O, fgO)
+      const soft = smoothAlpha(dilate(gap, w, h, 3), w, h, 1.2, 1.6)
+      const over = dilate(nIn, w, h, 1)
+      const toFront = makeImg(w, h)
+      const toBack = makeImg(w, h)
+      let nf = 0
+      let nb = 0
+      for (let i = 0; i < n; i++) {
+        const a = soft[i] * mt.alpha[i]
+        if (a <= 0.01) continue
+        const T = over[i] ? toFront : toBack
+        over[i] ? nf++ : nb++
+        const j = i * 4
+        T.data[j] = mt.color.data[j]
+        T.data[j + 1] = mt.color.data[j + 1]
+        T.data[j + 2] = mt.color.data[j + 2]
+        T.data[j + 3] = Math.round(a * 255)
+      }
+      // the patch goes under the drawn part (its drawn edge stays on top)
+      const under = (dst: Img | null, P: Img, cnt: number): Img | null => {
+        if (cnt < minA) return dst
+        if (!dst) return P
+        const o = makeImg(w, h)
+        for (let i = 0; i < n; i++) {
+          const j = i * 4
+          const at = dst.data[j + 3] / 255
+          const ab = P.data[j + 3] / 255
+          const oa = at + ab * (1 - at)
+          if (oa <= 0) continue
+          for (let c = 0; c < 3; c++) o.data[j + c] = (dst.data[j + c] * at + P.data[j + c] * ab * (1 - at)) / oa
+          o.data[j + 3] = oa * 255
+        }
+        return o
+      }
+      front = under(front, toFront, nf)
+      back = under(back, toBack, nb)
+      notes.push(`hair-patch:${gapN}`)
+    }
   }
 
   let seq = 0

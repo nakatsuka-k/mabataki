@@ -11,6 +11,8 @@ export type LayerRole =
   | 'face' // face skin, ears, brows, nose, head accessories
   | 'eye' // open eye (one per side)
   | 'eyeClosed' // closed eye texture for the same side
+  | 'eyeMask' // eye white of the same side: never drawn, only clips the iris (stencil)
+  | 'iris' // iris + pupil of the same side, moves with the gaze inside the eye white
   | 'mouth' // closed mouth
   | 'mouthHalf'
   | 'mouthOpen'
@@ -100,6 +102,11 @@ export interface InputParams {
   bodyX: number // -1..1 lean
   /** 0..1 voice/mic level, used for voice hop. */
   voice: number
+  /** Gaze, -1..1: > 0 the irises move to the viewer's right / down. Optional (older callers). */
+  gazeX?: number
+  gazeY?: number
+  /** True when gazeX/Y come from a tracker or a pointer (no idle eye darts on top). */
+  gazeTracked?: boolean
 }
 
 export const defaultInput = (): InputParams => ({

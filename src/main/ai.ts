@@ -18,6 +18,11 @@ export const IMAGE_PROMPTS: Record<string, string> = {
     'Edit this exact image: close both eyes. The upper eyelids come down to meet the lower lash line, leaving one soft curved lash line per eye ' +
     'at the height of the lower half of the open eye, with the same lash thickness, colour and eye width as now. ' +
     `Keep the eyebrows, mouth and everything else exactly the same. ${KEEP}`,
+  // eye whites with nothing in them: the iris becomes its own layer that moves with the gaze
+  eyesEmpty:
+    'Edit this exact image: remove the irises and pupils from both eyes, so each eye opening is filled only with the white of the eye ' +
+    '(with the same soft pale shadow under the upper eyelid as now). The eyelids, eyelashes, eye outline, eye shape and eye size stay ' +
+    `exactly the same; the eyes stay open. Keep the eyebrows, mouth and everything else exactly the same. ${KEEP}`,
   mouthOpen:
     'Edit this exact image: open the mouth as when saying "ah". The mouth stays the same width as the closed mouth or narrower and keeps its position; ' +
     'the upper lip is a soft rounded arch, the jaw opens downward, the inside of the mouth is a light pink with a little tongue at the bottom. ' +

@@ -61,7 +61,9 @@ export function layerAlpha(layer: MbLayer, pose: Pose, model: MbModel): number {
   let a = layer.opacity
   const exprTotal = Object.values(pose.expressions).reduce((s, v) => Math.max(s, v), 0)
   switch (layer.role) {
-    case 'eye': {
+    case 'eye':
+    case 'eyeMask':
+    case 'iris': {
       const o = layer.side === 'L' ? pose.eyeL : pose.eyeR
       const hasClosed = model.layers.some((l) => l.role === 'eyeClosed' && l.side === layer.side)
       a *= hasClosed ? smooth(0.2, 0.32, o) : 1
@@ -192,11 +194,20 @@ export function deformLayer(model: MbModel, layer: MbLayer, mesh: Mesh, pose: Po
   let localScaleY = 1
   let localPivotX = 0
   let localScaleX = 1
-  if (layer.role === 'eye' || layer.role === 'eyeClosed') {
+  let shiftX = 0
+  let shiftY = 0
+  if (layer.role === 'eye' || layer.role === 'eyeClosed' || layer.role === 'eyeMask' || layer.role === 'iris') {
     const o = layer.side === 'L' ? pose.eyeL : pose.eyeR
-    localPivotY = r.y + r.h * 0.62
+    // iris and eye-white mask squash about the open eye's own pivot, so all three stay registered
+    const er = layer.role === 'eyeMask' || layer.role === 'iris' ? (model.layers.find((l) => l.role === 'eye' && l.side === layer.side)?.rect ?? r) : r
+    localPivotY = er.y + er.h * 0.62
+    if (layer.role === 'iris') {
+      // free room inside the eye white is about a quarter of the eye width per side; vertical travel is small
+      shiftX = (pose.gazeX ?? 0) * er.w * 0.13
+      shiftY = (pose.gazeY ?? 0) * er.h * 0.07
+    }
     // the open eye squashes toward the lower lid; it is swapped for the closed eye only in a short window
-    if (layer.role === 'eye') localScaleY = lerp(0.18, 1, smooth(0.12, 1, o))
+    if (layer.role !== 'eyeClosed') localScaleY = lerp(0.18, 1, smooth(0.12, 1, o))
     // the closed lash line rides a little high while the lid is still coming down
     else localScaleY = lerp(1, 1.25, smooth(0, 0.3, o))
   } else if (layer.role === 'mouthOpen') {
@@ -221,8 +232,8 @@ export function deformLayer(model: MbModel, layer: MbLayer, mesh: Mesh, pose: Po
   const chains = layer.physics?.chains
 
   for (let i = 0; i < n; i++) {
-    const rx = rest[i * 2]
-    let ry = rest[i * 2 + 1]
+    const rx = rest[i * 2] + shiftX
+    let ry = rest[i * 2 + 1] + shiftY
     if (localScaleY !== 1) ry = localPivotY + (ry - localPivotY) * localScaleY
     const lx = localScaleX !== 1 ? localPivotX + (rx - localPivotX) * localScaleX : rx
     const p = transformPoint(model, layer.group, layer.depth, lx, ry, pose)
