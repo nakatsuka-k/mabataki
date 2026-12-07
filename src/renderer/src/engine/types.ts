@@ -1,0 +1,126 @@
+// Mabataki model format. A model is a stack of textured meshes plus a small rig description.
+// Everything is expressed in model pixels (the coordinate space of the source illustration).
+
+export type Vec2 = { x: number; y: number }
+export type Rect = { x: number; y: number; w: number; h: number }
+
+export type LayerRole =
+  | 'body' // torso, clothes, arms, neck
+  | 'hairBack' // all hair except bangs; sits in front of body, behind face
+  | 'face' // face skin, ears, brows, nose, head accessories
+  | 'eye' // open eye (one per side)
+  | 'eyeClosed' // closed eye texture for the same side
+  | 'mouth' // closed mouth
+  | 'mouthHalf'
+  | 'mouthOpen'
+  | 'expression' // full-region overlay for a named expression
+  | 'hairFront' // bangs
+  | 'extra' // user layers
+
+export type LayerGroup = 'root' | 'body' | 'head'
+
+export interface PhysicsChain {
+  /** Anchor point where the strand is attached (model px). */
+  root: Vec2
+  /** Strand length in model px (vertical extent affected). */
+  length: number
+  /** Horizontal center of influence for multi-chain layers (model px). */
+  anchorX: number
+}
+
+export interface MbLayer {
+  id: string
+  name: string
+  role: LayerRole
+  side?: 'L' | 'R'
+  /** Expression name for role === 'expression'. */
+  expression?: string
+  group: LayerGroup
+  rect: Rect
+  /** Key into the model's image table. */
+  image: string
+  /** Parallax depth used for head turns. Positive moves with the face, negative moves against it. */
+  depth: number
+  visible: boolean
+  opacity: number
+  /** Optional hair physics. */
+  physics?: {
+    chains: PhysicsChain[]
+    stiffness: number // 0..1
+    damping: number // 0..1
+    amount: number // 0..2
+  }
+}
+
+export interface RigConfig {
+  neck: Vec2
+  hip: Vec2
+  faceCenter: Vec2
+  faceRadius: Vec2
+  /** Approximate y of the eyes (for blink squash pivots and hair splitting). */
+  eyeLine: number
+  head: { yaw: number; pitch: number; roll: number; parallax: number }
+  body: { follow: number; sway: number }
+  breath: { amount: number; speed: number }
+  hair: { stiffness: number; damping: number; amount: number; wind: number }
+  bounce: { height: number; squash: number }
+  idle: { motion: number; blinkMin: number; blinkMax: number }
+  /** Hop when speaking (PNGTuber style). 0 disables. */
+  voiceHop: number
+}
+
+export interface MbModel {
+  format: 'mabataki'
+  version: 1
+  name: string
+  width: number
+  height: number
+  layers: MbLayer[]
+  rig: RigConfig
+  expressions: { name: string; key?: string }[]
+  /** Map of image key -> data URL / blob URL / relative file path. */
+  images: Record<string, string>
+  /** Small thumbnail data URL. */
+  thumbnail?: string
+  createdAt: number
+  updatedAt: number
+}
+
+/** Per-frame inputs from tracking/UI, all normalized. */
+export interface InputParams {
+  yaw: number // -1..1 (character turns to viewer's right when > 0)
+  pitch: number // -1..1 (looks down when > 0)
+  roll: number // -1..1
+  eyeL: number // 0 closed .. 1 open
+  eyeR: number
+  mouth: number // 0..1
+  bodyX: number // -1..1 lean
+  /** 0..1 voice/mic level, used for voice hop. */
+  voice: number
+}
+
+export const defaultInput = (): InputParams => ({
+  yaw: 0,
+  pitch: 0,
+  roll: 0,
+  eyeL: 1,
+  eyeR: 1,
+  mouth: 0,
+  bodyX: 0,
+  voice: 0
+})
+
+export const defaultRig = (w: number, h: number): RigConfig => ({
+  neck: { x: w / 2, y: h * 0.38 },
+  hip: { x: w / 2, y: h * 0.95 },
+  faceCenter: { x: w / 2, y: h * 0.25 },
+  faceRadius: { x: w * 0.12, y: h * 0.11 },
+  eyeLine: h * 0.24,
+  head: { yaw: 1, pitch: 1, roll: 14, parallax: 1 },
+  body: { follow: 0.35, sway: 1 },
+  breath: { amount: 1, speed: 1 },
+  hair: { stiffness: 0.5, damping: 0.5, amount: 1, wind: 0.3 },
+  bounce: { height: 1, squash: 1 },
+  idle: { motion: 1, blinkMin: 2.2, blinkMax: 6 },
+  voiceHop: 0
+})

@@ -1,0 +1,48 @@
+appId: dev.mabataki.app
+productName: Mabataki
+copyright: Copyright © 2026 nakatsuka-k
+directories:
+  output: dist
+  buildResources: build
+files:
+  - out/**
+  - package.json
+  - "!**/*.map"
+extraResources:
+  - from: resources/sample.mbtk
+    to: sample.mbtk
+asarUnpack: []
+artifactName: ${productName}-${version}-${os}-${arch}.${ext}
+mac:
+  category: public.app-category.graphics-design
+  icon: build/icon.icns
+  identity: "-"
+  hardenedRuntime: false
+  target:
+    - target: dmg
+      arch: [arm64, x64]
+    - target: zip
+      arch: [arm64, x64]
+  extendInfo:
+    NSCameraUsageDescription: カメラの映像から顔の向き・まばたき・口の動きを読み取り、モデルを動かします。映像は外部に送信されません。
+    NSMicrophoneUsageDescription: 声の大きさに合わせて口パクやジャンプをします。音声は外部に送信されません。
+dmg:
+  title: Mabataki ${version}
+  window:
+    width: 540
+    height: 360
+win:
+  icon: build/icon.ico
+  target:
+    - target: nsis
+      arch: [x64]
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  shortcutName: Mabataki
+  artifactName: ${productName}-${version}-win-${arch}-setup.${ext}
+publish:
+  provider: github
+  owner: nakatsuka-k
+  repo: mabataki

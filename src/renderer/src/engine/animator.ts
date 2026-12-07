@@ -1,0 +1,341 @@
+import type { InputParams, MbLayer, MbModel, Vec2 } from './types'
+
+export type MotionName = 'jump' | 'hop' | 'nod' | 'shake' | 'tilt' | 'wiggle' | 'surprise'
+
+export interface Pose {
+  yaw: number
+  pitch: number
+  roll: number // radians
+  eyeL: number
+  eyeR: number
+  mouth: number
+  bodyRoll: number // radians
+  bodyX: number // px
+  breath: number // -1..1
+  lift: number // px, up positive
+  squash: number // >0 wide/short, <0 tall/thin
+  expressions: Record<string, number>
+  /** Per physics layer: per chain: displacement of 3 nodes (world px). */
+  hair: Record<string, Vec2[][]>
+}
+
+interface Spring2 {
+  p: Vec2[]
+  v: Vec2[]
+}
+
+interface ActiveMotion {
+  name: MotionName
+  t: number
+}
+
+const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v))
+const smooth = (a: number, b: number, t: number) => {
+  const x = clamp((t - a) / (b - a), 0, 1)
+  return x * x * (3 - 2 * x)
+}
+
+/** Deterministic value noise so idle motion never looks like a plain sine. */
+function noise1(t: number, seed: number) {
+  const i = Math.floor(t)
+  const f = t - i
+  const h = (n: number) => {
+    const s = Math.sin((n + seed * 57.13) * 127.1) * 43758.5453
+    return s - Math.floor(s)
+  }
+  const u = f * f * (3 - 2 * f)
+  return (h(i) * (1 - u) + h(i + 1) * u) * 2 - 1
+}
+
+export class Animator {
+  model: MbModel
+  time = 0
+  input: InputParams
+  /** When true the eyes come from tracking; otherwise auto-blink. */
+  trackedEyes = false
+  trackedHead = false
+  autoIdle = true
+  hopping = false
+  expressionTarget: Record<string, number> = {}
+
+  private expr: Record<string, number> = {}
+  private motions: ActiveMotion[] = []
+  private lift = 0
+  private liftV = 0
+  private squash = 0
+  private squashV = 0
+  private crouch = 0 // pending jump anticipation timer
+  private pendingJump = 0
+  private blinkT = 0
+  private nextBlink = 2
+  private blinkDouble = false
+  private springs = new Map<string, Spring2[]>()
+  private prevRoot = new Map<string, Vec2[]>()
+  private voiceWasQuiet = true
+  private quietTime = 0
+  private smoothed = { yaw: 0, pitch: 0, roll: 0, mouth: 0, eyeL: 1, eyeR: 1, bodyX: 0 }
+
+  constructor(model: MbModel, input: InputParams) {
+    this.model = model
+    this.input = input
+    this.resetPhysics()
+  }
+
+  setModel(model: MbModel) {
+    this.model = model
+    this.resetPhysics()
+  }
+
+  resetPhysics() {
+    this.springs.clear()
+    this.prevRoot.clear()
+    for (const l of this.model.layers) {
+      if (!l.physics) continue
+      this.springs.set(
+        l.id,
+        l.physics.chains.map(() => ({
+          p: [0, 1, 2].map(() => ({ x: 0, y: 0 })),
+          v: [0, 1, 2].map(() => ({ x: 0, y: 0 }))
+        }))
+      )
+    }
+  }
+
+  trigger(name: MotionName) {
+    if (name === 'hop') {
+      this.hopping = !this.hopping
+      if (this.hopping && this.lift <= 0.01) this.queueJump(0.55)
+      return
+    }
+    if (name === 'jump') {
+      this.queueJump(1)
+      return
+    }
+    this.motions = this.motions.filter((m) => m.name !== name)
+    this.motions.push({ name, t: 0 })
+  }
+
+  setExpression(name: string | null) {
+    for (const k of Object.keys(this.expressionTarget)) this.expressionTarget[k] = 0
+    if (name) this.expressionTarget[name] = 1
+  }
+
+  private queueJump(strength: number) {
+    if (this.lift > 1 || this.pendingJump > 0) return
+    this.pendingJump = strength
+    this.crouch = 0.075
+  }
+
+  step(dt: number): Pose {
+    dt = Math.min(dt, 1 / 20)
+    this.time += dt
+    const t = this.time
+    const { rig, height: H } = this.model
+    const inp = this.input
+
+    // --- Smooth inputs (tracker already filters; this removes frame jitter) ---
+    const k = 1 - Math.exp(-dt * 18)
+    const s = this.smoothed
+    s.yaw += (inp.yaw - s.yaw) * k
+    s.pitch += (inp.pitch - s.pitch) * k
+    s.roll += (inp.roll - s.roll) * k
+    s.bodyX += (inp.bodyX - s.bodyX) * k
+    s.mouth += (inp.mouth - s.mouth) * (1 - Math.exp(-dt * 30))
+    s.eyeL += (inp.eyeL - s.eyeL) * (1 - Math.exp(-dt * 40))
+    s.eyeR += (inp.eyeR - s.eyeR) * (1 - Math.exp(-dt * 40))
+
+    // --- Idle motion ---
+    const idle = this.autoIdle ? rig.idle.motion * (this.trackedHead ? 0.25 : 1) : 0
+    let yaw = s.yaw + idle * 0.16 * noise1(t * 0.35, 1)
+    let pitch = s.pitch + idle * 0.1 * noise1(t * 0.3, 2)
+    let rollN = s.roll + idle * 0.18 * noise1(t * 0.27, 3)
+    let bodyRollN = idle * 0.5 * noise1(t * 0.22, 4) + s.roll * rig.body.follow
+    let bodyX = s.bodyX * rig.faceRadius.x * 0.4
+
+    // --- Motions ---
+    let extraLiftSquash = 0
+    for (const m of this.motions) {
+      m.t += dt
+      const p = m.t
+      switch (m.name) {
+        case 'nod': {
+          const d = 0.9
+          const e = 1 - smooth(0, d, p)
+          pitch += Math.sin(p * Math.PI * 2 * 2.2) * 0.55 * e
+          break
+        }
+        case 'shake': {
+          const d = 1.0
+          const e = 1 - smooth(0, d, p)
+          yaw += Math.sin(p * Math.PI * 2 * 2.5) * 0.6 * e
+          break
+        }
+        case 'tilt': {
+          const env = smooth(0, 0.25, p) * (1 - smooth(1.4, 1.8, p))
+          rollN += 0.85 * env
+          yaw += 0.2 * env
+          break
+        }
+        case 'wiggle': {
+          const e = 1 - smooth(0.2, 1.6, p)
+          bodyRollN += Math.sin(p * Math.PI * 2 * 2.6) * 1.4 * e
+          rollN += Math.sin(p * Math.PI * 2 * 2.6 + 0.6) * 0.6 * e
+          break
+        }
+        case 'surprise': {
+          const env = smooth(0, 0.08, p) * (1 - smooth(0.5, 0.9, p))
+          extraLiftSquash -= 0.06 * env
+          pitch -= 0.25 * env
+          if (p < 0.02) this.queueJump(0.35)
+          break
+        }
+      }
+    }
+    this.motions = this.motions.filter((m) => m.t < 2)
+
+    // --- Voice hop (PNGTuber style) ---
+    if (rig.voiceHop > 0) {
+      const loud = inp.voice > 0.18
+      if (!loud) this.quietTime += dt
+      if (loud && this.voiceWasQuiet && this.quietTime > 0.12) {
+        this.queueJump(0.28 * rig.voiceHop)
+        this.quietTime = 0
+      }
+      this.voiceWasQuiet = !loud
+    }
+
+    // --- Jump / bounce dynamics ---
+    const g = 3.4 * H
+    const jumpH = 0.075 * H * rig.bounce.height
+    if (this.crouch > 0) {
+      this.crouch -= dt
+      this.squashV += 9 * dt * 60 * 0.02
+      if (this.crouch <= 0 && this.pendingJump > 0) {
+        this.liftV = Math.sqrt(2 * g * jumpH * this.pendingJump)
+        this.pendingJump = 0
+      }
+    }
+    if (this.lift > 0 || this.liftV > 0) {
+      this.liftV -= g * dt
+      this.lift += this.liftV * dt
+      if (this.lift <= 0) {
+        const impact = Math.min(1, -this.liftV / Math.sqrt(2 * g * jumpH))
+        this.lift = 0
+        this.liftV = 0
+        this.squashV += 2.4 * impact * rig.bounce.squash
+        if (this.hopping) this.queueJump(0.55)
+      }
+    }
+    // squash spring
+    const ks = 320
+    const cs = 15
+    this.squashV += (-ks * this.squash - cs * this.squashV) * dt
+    this.squash += this.squashV * dt
+    const stretch = this.lift > 0 ? clamp(this.liftV / Math.sqrt(2 * g * jumpH + 1), -1, 1) * 0.05 : 0
+    const squash = clamp((this.squash - stretch + extraLiftSquash) * rig.bounce.squash, -0.18, 0.22)
+
+    // --- Blink ---
+    let eyeL = s.eyeL
+    let eyeR = s.eyeR
+    if (!this.trackedEyes) {
+      this.blinkT += dt
+      if (this.blinkT > this.nextBlink) {
+        const bt = this.blinkT - this.nextBlink
+        const close = 0.07
+        const open = 0.12
+        let v = 1
+        if (bt < close) v = 1 - bt / close
+        else if (bt < close + 0.03) v = 0
+        else if (bt < close + 0.03 + open) v = (bt - close - 0.03) / open
+        else {
+          v = 1
+          if (this.blinkDouble) {
+            this.blinkDouble = false
+            this.nextBlink = this.blinkT + 0.12
+          } else {
+            this.blinkT = 0
+            this.nextBlink = rig.idle.blinkMin + Math.random() * (rig.idle.blinkMax - rig.idle.blinkMin)
+            this.blinkDouble = Math.random() < 0.18
+          }
+        }
+        eyeL = Math.min(eyeL, v)
+        eyeR = Math.min(eyeR, v)
+      }
+    }
+
+    // --- Expressions ---
+    for (const e of this.model.expressions) {
+      const target = this.expressionTarget[e.name] ?? 0
+      const cur = this.expr[e.name] ?? 0
+      this.expr[e.name] = cur + (target - cur) * (1 - Math.exp(-dt * 12))
+    }
+
+    const breath = Math.sin(t * Math.PI * 2 * 0.24 * rig.breath.speed)
+
+    const pose: Pose = {
+      yaw: clamp(yaw, -1.2, 1.2) * rig.head.yaw,
+      pitch: clamp(pitch, -1.2, 1.2) * rig.head.pitch,
+      roll: (clamp(rollN, -1.3, 1.3) * rig.head.roll * Math.PI) / 180,
+      eyeL: clamp(eyeL, 0, 1),
+      eyeR: clamp(eyeR, 0, 1),
+      mouth: clamp(s.mouth, 0, 1),
+      bodyRoll: (clamp(bodyRollN, -2, 2) * 2.2 * rig.body.sway * Math.PI) / 180,
+      bodyX,
+      breath: breath * rig.breath.amount,
+      lift: this.lift,
+      squash,
+      expressions: { ...this.expr },
+      hair: {}
+    }
+    this.stepHair(dt, pose)
+    return pose
+  }
+
+  /** Root positions of chains after body/head transforms; supplied by the deformer. */
+  rootResolver: ((layer: MbLayer, p: Vec2, pose: Pose) => Vec2) | null = null
+
+  private stepHair(dt: number, pose: Pose) {
+    const rig = this.model.rig
+    const H = this.model.height
+    for (const l of this.model.layers) {
+      if (!l.physics || !this.rootResolver) continue
+      const springs = this.springs.get(l.id)
+      if (!springs) continue
+      const prevs = this.prevRoot.get(l.id) ?? []
+      const out: Vec2[][] = []
+      l.physics.chains.forEach((c, ci) => {
+        const sp = springs[ci]
+        const root = this.rootResolver!(l, c.root, pose)
+        const prev = prevs[ci] ?? root
+        // Root velocity drives the springs in the opposite direction (inertia).
+        const rv = { x: (root.x - prev.x) / Math.max(dt, 1e-4), y: (root.y - prev.y) / Math.max(dt, 1e-4) }
+        prevs[ci] = root
+        const stiff = (0.25 + 1.5 * l.physics!.stiffness * rig.hair.stiffness * 2) * 60
+        const damp = 3 + 14 * l.physics!.damping * rig.hair.damping * 2
+        const amt = l.physics!.amount * rig.hair.amount
+        const limit = c.length * 0.22
+        const out3: Vec2[] = []
+        for (let i = 0; i < 3; i++) {
+          const f = (i + 1) / 3
+          const k = stiff * (1.3 - f * 0.75)
+          const p = sp.p[i]
+          const v = sp.v[i]
+          const wind =
+            rig.hair.wind * H * 0.004 * (noise1(this.time * 0.6 + ci * 3.1, 9) + 0.6 * noise1(this.time * 1.7 + i, 11)) * f
+          // acceleration: spring back to rest + inertia from root movement + lag behind previous node
+          const prevNode = i > 0 ? sp.p[i - 1] : { x: 0, y: 0 }
+          const ax = -k * (p.x - prevNode.x * 0.6) - damp * v.x - rv.x * 6 * amt * f + wind * k
+          const ay = -k * 1.2 * (p.y - prevNode.y * 0.6) - damp * v.y - rv.y * 3.2 * amt * f
+          v.x += ax * dt
+          v.y += ay * dt
+          p.x = clamp(p.x + v.x * dt, -limit, limit)
+          p.y = clamp(p.y + v.y * dt, -limit * 0.5, limit * 0.5)
+          out3.push({ x: p.x * amt, y: p.y * amt })
+        }
+        out.push(out3)
+      })
+      this.prevRoot.set(l.id, prevs)
+      pose.hair[l.id] = out
+    }
+  }
+}

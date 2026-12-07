@@ -1,0 +1,637 @@
+import { useEffect, useRef, useState } from 'react'
+import type { MotionName } from '../engine/animator'
+import type { LayerRole, MbLayer, RigConfig } from '../engine/types'
+import { live, setCamera, setMic } from '../live'
+import { runExpression } from '../pipeline/run'
+import { player, useApp } from '../store'
+import { Icon, Slider, Toggle } from '../ui'
+
+const ROLE_LABEL: Record<LayerRole, string> = {
+  body: '体',
+  hairBack: '後ろ髪',
+  face: '顔',
+  eye: '目',
+  eyeClosed: '目閉じ',
+  mouth: '口',
+  mouthHalf: '口・半開き',
+  mouthOpen: '口・開き',
+  expression: '表情',
+  hairFront: '前髪',
+  extra: 'その他'
+}
+
+/* ------------------------------------------------------------------ layers */
+
+export function LayersPanel() {
+  const { model, selected, set, patchModel } = useApp()
+  if (!model) return null
+  const list = [...model.layers].reverse()
+  return (
+    <aside className="leftbar">
+      <div className="panel-head">
+        <span>レイヤー</span>
+        <span className="mono">{model.layers.length}</span>
+      </div>
+      <div className="layers">
+        {list.map((l) => (
+          <div key={l.id} className={`layer ${selected === l.id ? 'sel' : ''} ${l.visible ? '' : 'hidden'}`} onClick={() => set({ selected: l.id })}>
+            <div className="lt" style={{ backgroundImage: `url("${model.images[l.image]}")` }} />
+            <div style={{ minWidth: 0 }}>
+              <div className="ln">{l.name}</div>
+              <div className="lr">
+                {ROLE_LABEL[l.role]}
+                {l.physics ? ' · 揺れ' : ''}
+              </div>
+            </div>
+            <button
+              className="eye"
+              title={l.visible ? '隠す' : '表示'}
+              onClick={(e) => {
+                e.stopPropagation()
+                patchModel((m) => {
+                  const t = m.layers.find((x) => x.id === l.id)!
+                  t.visible = !t.visible
+                  return m
+                })
+              }}
+            >
+              <Icon name={l.visible ? 'eye' : 'eyeOff'} size={14} />
+            </button>
+          </div>
+        ))}
+      </div>
+    </aside>
+  )
+}
+
+export function LayerInspector() {
+  const { model, selected, patchModel, set, pending, notify } = useApp()
+  const fileRef = useRef<HTMLInputElement>(null)
+  if (!model) return null
+  const layer = model.layers.find((l) => l.id === selected)
+  if (!layer)
+    return (
+      <div className="section">
+        <h3>レイヤー</h3>
+        <p className="muted" style={{ fontSize: 12, lineHeight: 1.7, margin: 0 }}>
+          左の一覧からレイヤーを選ぶと、奥行き・揺れ・表示を調整できます。キャンバス左上の「基準点」で首や顔の中心をドラッグして直せます。
+        </p>
+      </div>
+    )
+  const upd = (fn: (l: MbLayer) => void, structural = false) =>
+    patchModel(
+      (m) => {
+        fn(m.layers.find((x) => x.id === layer.id)!)
+        return m
+      },
+      { structural }
+    )
+  const idx = model.layers.findIndex((l) => l.id === layer.id)
+  const move = (d: number) =>
+    patchModel(
+      (m) => {
+        const i = m.layers.findIndex((l) => l.id === layer.id)
+        const j = i + d
+        if (j < 0 || j >= m.layers.length) return m
+        const [x] = m.layers.splice(i, 1)
+        m.layers.splice(j, 0, x)
+        return m
+      },
+      { structural: false }
+    )
+
+  return (
+    <>
+      <div className="section">
+        <h3>
+          {layer.name}
+          <small>{ROLE_LABEL[layer.role]}</small>
+        </h3>
+        <div className="stack">
+          <div className="field">
+            <label>名前</label>
+            <input className="input" value={layer.name} onChange={(e) => upd((l) => (l.name = e.target.value))} />
+          </div>
+          <Slider name="不透明度" value={layer.opacity} min={0} max={1} onChange={(v) => upd((l) => (l.opacity = v))} fmt={(v) => `${Math.round(v * 100)}%`} />
+          <Slider name="奥行き（首ふりの立体感）" value={layer.depth} min={-1} max={1} onChange={(v) => upd((l) => (l.depth = v))} />
+          <div className="row between">
+            <span className="label">動きのグループ</span>
+            <select className="select" style={{ width: 120 }} value={layer.group} onChange={(e) => upd((l) => (l.group = e.target.value as MbLayer['group']))}>
+              <option value="head">頭</option>
+              <option value="body">体</option>
+              <option value="root">全体</option>
+            </select>
+          </div>
+        </div>
+      </div>
+      <div className="section">
+        <h3>
+          髪の揺れ
+          <Toggle
+            on={!!layer.physics}
+            onChange={(on) =>
+              upd((l) => {
+                if (!on) delete l.physics
+                else {
+                  const r = l.rect
+                  l.physics = { chains: [{ root: { x: r.x + r.w / 2, y: r.y }, length: r.h, anchorX: r.x + r.w / 2 }], stiffness: 0.5, damping: 0.5, amount: 1 }
+                }
+              }, true)
+            }
+          />
+        </h3>
+        {layer.physics && (
+          <div className="stack">
+            <Slider name="かたさ" value={layer.physics.stiffness} min={0} max={1} onChange={(v) => upd((l) => (l.physics!.stiffness = v))} />
+            <Slider name="おさまり" value={layer.physics.damping} min={0} max={1} onChange={(v) => upd((l) => (l.physics!.damping = v))} />
+            <Slider name="揺れ幅" value={layer.physics.amount} min={0} max={2} onChange={(v) => upd((l) => (l.physics!.amount = v))} />
+          </div>
+        )}
+      </div>
+      <div className="section">
+        <h3>操作</h3>
+        <div className="row" style={{ flexWrap: 'wrap' }}>
+          <button className="btn" onClick={() => move(1)} disabled={idx >= model.layers.length - 1}>
+            <Icon name="up" size={14} /> 前へ
+          </button>
+          <button className="btn" onClick={() => move(-1)} disabled={idx <= 0}>
+            <Icon name="down" size={14} /> 後ろへ
+          </button>
+          <button className="btn" onClick={() => fileRef.current?.click()}>
+            画像を差し替え
+          </button>
+          <button
+            className="btn danger"
+            onClick={() => {
+              if (!confirm(`「${layer.name}」を削除しますか？`)) return
+              patchModel((m) => ({ ...m, layers: m.layers.filter((l) => l.id !== layer.id) }), { structural: true })
+              set({ selected: null })
+            }}
+          >
+            <Icon name="trash" size={14} />
+          </button>
+        </div>
+        <input
+          ref={fileRef}
+          type="file"
+          accept="image/png"
+          hidden
+          onChange={async (e) => {
+            const f = e.target.files?.[0]
+            e.target.value = ''
+            if (!f) return
+            const bmp = await createImageBitmap(f)
+            const key = `${layer.id}-${Date.now().toString(36)}`
+            const url = URL.createObjectURL(f)
+            set({ pending: { ...pending, [`images/${key}.png`]: f } })
+            patchModel(
+              (m) => {
+                m.images[key] = url
+                const l = m.layers.find((x) => x.id === layer.id)!
+                l.image = key
+                // same size as the model canvas -> place at origin; otherwise keep the old position
+                if (bmp.width === m.width && bmp.height === m.height) l.rect = { x: 0, y: 0, w: bmp.width, h: bmp.height }
+                else l.rect = { ...l.rect, w: bmp.width, h: bmp.height }
+                return m
+              },
+              { structural: true }
+            )
+            notify('画像を差し替えました')
+          }}
+        />
+      </div>
+    </>
+  )
+}
+
+/* ------------------------------------------------------------------ motion */
+
+export function MotionInspector() {
+  const { model, patchModel, modelId, notify, set, pending, keys } = useApp()
+  const [busy, setBusy] = useState(false)
+  const [exprText, setExprText] = useState('')
+  const [xy, setXy] = useState({ x: 0.5, y: 0.5 })
+  if (!model) return null
+  const r = model.rig
+  const rig = (fn: (r: RigConfig) => void) =>
+    patchModel((m) => {
+      fn(m.rig)
+      return m
+    })
+
+  const addExpression = async () => {
+    const name = exprText.trim()
+    if (!name || !modelId) return
+    if (!keys?.gemini.set && !keys?.openai.set) {
+      set({ settingsOpen: 'keys' })
+      return
+    }
+    setBusy(true)
+    try {
+      const [src, lab] = await Promise.all([
+        fetch(`mbfile://models/${modelId}/source.png`).then((x) => x.blob()),
+        fetch(`mbfile://models/${modelId}/labels.png`).then((x) => x.blob())
+      ])
+      const res = await runExpression(model, src, lab, name)
+      if (!res) throw new Error('表情の違いが見つかりませんでした。別の言い方で試してください。')
+      const key = res.meta.id
+      const url = URL.createObjectURL(res.png)
+      set({ pending: { ...pending, [`images/${key}.png`]: res.png } })
+      patchModel(
+        (m) => {
+          m.images[key] = url
+          const hf = m.layers.findIndex((l) => l.role === 'hairFront')
+          const layer = { ...res.meta, expression: name, name: `表情：${name}`, image: key }
+          if (hf >= 0) m.layers.splice(hf, 0, layer)
+          else m.layers.push(layer)
+          m.expressions.push({ name, key: String(m.expressions.length + 1) })
+          return m
+        },
+        { structural: true }
+      )
+      setExprText('')
+      notify(`表情「${name}」を追加しました`)
+    } catch (e) {
+      notify((e as Error).message, true)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const onPad = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.buttons !== 1 && e.type !== 'pointerdown') return
+    const b = e.currentTarget.getBoundingClientRect()
+    const x = Math.min(1, Math.max(0, (e.clientX - b.left) / b.width))
+    const y = Math.min(1, Math.max(0, (e.clientY - b.top) / b.height))
+    setXy({ x, y })
+    live.manual = { yaw: (x - 0.5) * 2, pitch: (y - 0.5) * 2 }
+  }
+
+  return (
+    <>
+      <div className="section">
+        <h3>
+          向きを試す <small>ドラッグ · ダブルクリックで中央</small>
+        </h3>
+        <div
+          className="xy"
+          onPointerDown={(e) => {
+            e.currentTarget.setPointerCapture(e.pointerId)
+            onPad(e)
+          }}
+          onPointerMove={onPad}
+          onDoubleClick={() => {
+            setXy({ x: 0.5, y: 0.5 })
+            live.manual = { yaw: 0, pitch: 0 }
+          }}
+        >
+          <i style={{ left: `${xy.x * 100}%`, top: `${xy.y * 100}%` }} />
+        </div>
+      </div>
+      <div className="section">
+        <h3>頭</h3>
+        <Slider name="左右の向き" value={r.head.yaw} min={0} max={2} onChange={(v) => rig((x) => (x.head.yaw = v))} />
+        <Slider name="上下の向き" value={r.head.pitch} min={0} max={2} onChange={(v) => rig((x) => (x.head.pitch = v))} />
+        <Slider name="かしげ角度" value={r.head.roll} min={0} max={30} step={0.5} onChange={(v) => rig((x) => (x.head.roll = v))} fmt={(v) => `${v.toFixed(0)}°`} />
+        <Slider name="立体感" value={r.head.parallax} min={0} max={2} onChange={(v) => rig((x) => (x.head.parallax = v))} />
+      </div>
+      <div className="section">
+        <h3>髪</h3>
+        <Slider name="かたさ" value={r.hair.stiffness} min={0} max={1} onChange={(v) => rig((x) => (x.hair.stiffness = v))} />
+        <Slider name="おさまり" value={r.hair.damping} min={0} max={1} onChange={(v) => rig((x) => (x.hair.damping = v))} />
+        <Slider name="揺れ幅" value={r.hair.amount} min={0} max={2} onChange={(v) => rig((x) => (x.hair.amount = v))} />
+        <Slider name="そよ風" value={r.hair.wind} min={0} max={1} onChange={(v) => rig((x) => (x.hair.wind = v))} />
+      </div>
+      <div className="section">
+        <h3>体と呼吸</h3>
+        <Slider name="体のゆれ" value={r.body.sway} min={0} max={2} onChange={(v) => rig((x) => (x.body.sway = v))} />
+        <Slider name="頭への追従" value={r.body.follow} min={0} max={1} onChange={(v) => rig((x) => (x.body.follow = v))} />
+        <Slider name="呼吸の大きさ" value={r.breath.amount} min={0} max={2} onChange={(v) => rig((x) => (x.breath.amount = v))} />
+        <Slider name="呼吸の速さ" value={r.breath.speed} min={0.3} max={2} onChange={(v) => rig((x) => (x.breath.speed = v))} />
+      </div>
+      <div className="section">
+        <h3>ジャンプ</h3>
+        <Slider name="高さ" value={r.bounce.height} min={0} max={2} onChange={(v) => rig((x) => (x.bounce.height = v))} />
+        <Slider name="つぶれ・伸び" value={r.bounce.squash} min={0} max={2} onChange={(v) => rig((x) => (x.bounce.squash = v))} />
+        <Slider name="声で跳ねる" value={r.voiceHop} min={0} max={2} onChange={(v) => rig((x) => (x.voiceHop = v))} fmt={(v) => (v === 0 ? 'オフ' : v.toFixed(2))} />
+      </div>
+      <div className="section">
+        <h3>待機モーション</h3>
+        <Slider name="ゆらぎ" value={r.idle.motion} min={0} max={2} onChange={(v) => rig((x) => (x.idle.motion = v))} />
+        <Slider name="まばたき間隔（最短）" value={r.idle.blinkMin} min={0.8} max={6} step={0.1} onChange={(v) => rig((x) => (x.idle.blinkMin = Math.min(v, x.idle.blinkMax)))} fmt={(v) => `${v.toFixed(1)}s`} />
+        <Slider name="まばたき間隔（最長）" value={r.idle.blinkMax} min={1.5} max={10} step={0.1} onChange={(v) => rig((x) => (x.idle.blinkMax = Math.max(v, x.idle.blinkMin)))} fmt={(v) => `${v.toFixed(1)}s`} />
+      </div>
+      <div className="section">
+        <h3>
+          表情 <small>{model.expressions.length} 個</small>
+        </h3>
+        <div className="stack">
+          {model.expressions.map((e, i) => (
+            <div key={e.name} className="row between">
+              <span>{e.name}</span>
+              <span className="row" style={{ gap: 6 }}>
+                <span className="kbd">{i + 1}</span>
+                <button
+                  className="btn ghost icon"
+                  title="削除"
+                  onClick={() =>
+                    patchModel(
+                      (m) => {
+                        m.expressions = m.expressions.filter((x) => x.name !== e.name)
+                        m.layers = m.layers.filter((l) => !(l.role === 'expression' && l.expression === e.name))
+                        return m
+                      },
+                      { structural: true }
+                    )
+                  }
+                >
+                  <Icon name="trash" size={13} />
+                </button>
+              </span>
+            </div>
+          ))}
+          <div className="row">
+            <input
+              className="input"
+              placeholder="例：ドヤ顔、眠そう、照れ笑い"
+              value={exprText}
+              disabled={busy}
+              onChange={(e) => setExprText(e.target.value)}
+              onKeyDown={(e) => e.key === 'Enter' && addExpression()}
+            />
+            <button className="btn primary" disabled={busy || !exprText.trim()} onClick={addExpression}>
+              {busy ? '生成中…' : '追加'}
+            </button>
+          </div>
+          <span className="muted" style={{ fontSize: 11 }}>
+            画像AIに表情だけ描き替えさせて、違う部分だけをレイヤーにします。
+          </span>
+        </div>
+      </div>
+    </>
+  )
+}
+
+/* ------------------------------------------------------------------ live */
+
+export function LiveInspector() {
+  const { model, modelId, settings, camOn, micOn, set, notify } = useApp()
+  const [status, setStatus] = useState<{ port: number; clients: number; onAir: string | null; overlay: boolean } | null>(null)
+  const [level, setLevel] = useState(0)
+  const [devices, setDevices] = useState<MediaDeviceInfo[]>([])
+  const [gate, setGate] = useState(live.voice.gate)
+  const [micMouth, setMicMouth] = useState(live.micMouth)
+  const [sens, setSens] = useState(1)
+  const videoBox = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    const t = setInterval(async () => setStatus(await window.mb.live.status()), 1000)
+    window.mb.live.status().then(setStatus)
+    navigator.mediaDevices.enumerateDevices().then(setDevices)
+    let raf = 0
+    const loop = () => {
+      setLevel(live.level)
+      raf = requestAnimationFrame(loop)
+    }
+    raf = requestAnimationFrame(loop)
+    return () => {
+      clearInterval(t)
+      cancelAnimationFrame(raf)
+    }
+  }, [])
+
+  useEffect(() => {
+    const box = videoBox.current
+    const v = live.face?.video
+    if (!box || !v || !camOn) return
+    v.className = settings?.mirror ? 'mirror' : ''
+    box.prepend(v)
+    return () => {
+      if (v.parentElement === box) box.removeChild(v)
+    }
+  }, [camOn, settings?.mirror])
+
+  useEffect(() => {
+    if (modelId) window.mb.live.setModel(modelId)
+  }, [modelId])
+
+  const url = status ? `http://127.0.0.1:${status.port}/` : ''
+  const saveSetting = async (patch: object) => {
+    const r = await window.mb.settings.set(patch)
+    if (r.settings) set({ settings: r.settings })
+  }
+
+  return (
+    <>
+      <div className="section">
+        <h3>
+          OBS に出す
+          <span className="row" style={{ gap: 6, fontWeight: 500, fontSize: 11 }}>
+            <span className={`dot ${status?.clients ? 'live' : ''}`} />
+            {status?.clients ? `${status.clients} 件接続中` : '未接続'}
+          </span>
+        </h3>
+        <div className="stack">
+          <div className="copybox">
+            <code>{url}</code>
+            <button
+              className="btn icon"
+              title="コピー"
+              onClick={() => {
+                navigator.clipboard.writeText(url)
+                notify('URLをコピーしました')
+              }}
+            >
+              <Icon name="copy" size={14} />
+            </button>
+          </div>
+          <span className="muted" style={{ fontSize: 11.5, lineHeight: 1.6 }}>
+            OBS の「ソース ＋ → ブラウザ」にこのURLを貼り、幅 1080・高さ 1920 などにします。背景は自動で透明です。保存すると即反映されます。
+          </span>
+          <button
+            className="btn"
+            onClick={() => (status?.overlay ? window.mb.live.closeOverlay() : modelId && window.mb.live.openOverlay(modelId))}
+          >
+            <Icon name="window" size={14} />
+            {status?.overlay ? 'オーバーレイ窓を閉じる' : 'デスクトップに透過窓で出す'}
+          </button>
+        </div>
+      </div>
+      <div className="section">
+        <h3>
+          カメラで動かす <Toggle on={camOn} onChange={(v) => setCamera(v)} />
+        </h3>
+        <div className="stack">
+          {camOn && (
+            <div className="cam" ref={videoBox}>
+              <span className="badge chip">
+                <span className={`dot ${live.lastFace?.found ? 'ok' : ''}`} />
+                {live.lastFace?.found ? '顔を検出中' : '顔を探しています'}
+              </span>
+            </div>
+          )}
+          <select className="select" value={settings?.cameraId ?? ''} onChange={(e) => saveSetting({ cameraId: e.target.value })}>
+            <option value="">既定のカメラ</option>
+            {devices
+              .filter((d) => d.kind === 'videoinput')
+              .map((d) => (
+                <option key={d.deviceId} value={d.deviceId}>
+                  {d.label || 'カメラ'}
+                </option>
+              ))}
+          </select>
+          <div className="row">
+            <button className="btn" disabled={!camOn} onClick={() => live.face?.calibrate()}>
+              いまの顔を正面にする
+            </button>
+            <span className="row muted" style={{ fontSize: 12, gap: 6 }}>
+              鏡写し
+              <Toggle
+                on={settings?.mirror ?? true}
+                onChange={(v) => {
+                  if (live.face) live.face.mirror = v
+                  saveSetting({ mirror: v })
+                }}
+              />
+            </span>
+          </div>
+          <Slider
+            name="感度"
+            value={sens}
+            min={0.4}
+            max={2}
+            onChange={(v) => {
+              setSens(v)
+              if (live.face) live.face.sensitivity = v
+            }}
+          />
+        </div>
+      </div>
+      <div className="section">
+        <h3>
+          マイクで口パク <Toggle on={micOn} onChange={(v) => setMic(v)} />
+        </h3>
+        <div className="stack">
+          <div className="meter">
+            <b style={{ width: `${level * 100}%`, background: level > gate ? 'var(--ok)' : 'var(--fg-3)' }} />
+            <i style={{ left: `${gate * 100}%` }} />
+          </div>
+          <Slider
+            name="反応しはじめる音量"
+            value={gate}
+            min={0}
+            max={0.6}
+            onChange={(v) => {
+              setGate(v)
+              live.voice.gate = v
+            }}
+          />
+          <select className="select" value={settings?.micId ?? ''} onChange={(e) => saveSetting({ micId: e.target.value })}>
+            <option value="">既定のマイク</option>
+            {devices
+              .filter((d) => d.kind === 'audioinput')
+              .map((d) => (
+                <option key={d.deviceId} value={d.deviceId}>
+                  {d.label || 'マイク'}
+                </option>
+              ))}
+          </select>
+          <div className="row between">
+            <span style={{ fontSize: 12 }}>カメラ使用中も声で口を動かす</span>
+            <Toggle
+              on={micMouth}
+              onChange={(v) => {
+                setMicMouth(v)
+                live.micMouth = v
+              }}
+            />
+          </div>
+          {model && (
+            <Slider
+              name="声で跳ねる"
+              value={model.rig.voiceHop}
+              min={0}
+              max={2}
+              onChange={(v) =>
+                useApp.getState().patchModel((m) => {
+                  m.rig.voiceHop = v
+                  return m
+                })
+              }
+              fmt={(v) => (v === 0 ? 'オフ' : v.toFixed(2))}
+            />
+          )}
+        </div>
+      </div>
+      <div className="section">
+        <h3>ショートカット</h3>
+        <table className="table">
+          <tbody>
+            {[
+              ['ジャンプ', 'Space'],
+              ['ぴょんぴょん（切替）', 'H'],
+              ['うなずき', 'N'],
+              ['首かしげ', 'T'],
+              ['ふりふり', 'W'],
+              ['表情 1〜9 / 戻す', '1-9 / 0'],
+              ['アシスタント', '⌘K']
+            ].map(([a, b]) => (
+              <tr key={a}>
+                <td>{a}</td>
+                <td>
+                  <span className="kbd">{b}</span>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        <p className="muted" style={{ fontSize: 11.5, lineHeight: 1.6, marginBottom: 0 }}>
+          配信中に他のアプリを使っていても {useApp.getState().platform === 'darwin' ? '⌘' : 'Ctrl'}+Shift+J（ジャンプ）・H・N・T・W・0〜4 が効きます。
+        </p>
+      </div>
+    </>
+  )
+}
+
+/* ------------------------------------------------------------------ pad */
+
+export function MotionPad() {
+  const { model, hopping, activeExpr, set } = useApp()
+  if (!model) return null
+  const fire = (m: MotionName) => {
+    player.current?.trigger(m)
+    if (m === 'hop') set({ hopping: !hopping })
+  }
+  const btn = (m: MotionName, label: string, key: string) => (
+    <button className={`padbtn ${m === 'hop' && hopping ? 'on' : ''}`} onClick={() => fire(m)}>
+      <span>{label}</span>
+      <span className="kbd">{key}</span>
+    </button>
+  )
+  return (
+    <div className="pad glass">
+      {btn('jump', 'ジャンプ', '␣')}
+      {btn('hop', 'ぴょんぴょん', 'H')}
+      {btn('nod', 'うなずき', 'N')}
+      {btn('tilt', 'かしげ', 'T')}
+      {btn('wiggle', 'ふりふり', 'W')}
+      {btn('surprise', 'びくっ', 'B')}
+      {model.expressions.length > 0 && <div className="sep" />}
+      {model.expressions.slice(0, 6).map((e, i) => (
+        <button
+          key={e.name}
+          className={`padbtn ${activeExpr === e.name ? 'on' : ''}`}
+          onClick={() => setExpression(activeExpr === e.name ? null : e.name)}
+        >
+          <span>{e.name}</span>
+          <span className="kbd">{i + 1}</span>
+        </button>
+      ))}
+    </div>
+  )
+}
+
+export function setExpression(name: string | null) {
+  player.current?.animator?.setExpression(name)
+  useApp.getState().set({ activeExpr: name })
+}

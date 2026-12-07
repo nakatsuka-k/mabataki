@@ -1,0 +1,236 @@
+import type { Pose } from './animator'
+import type { MbLayer, MbModel, Vec2 } from './types'
+
+const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v))
+const smooth = (a: number, b: number, t: number) => {
+  const x = clamp((t - a) / (b - a), 0, 1)
+  return x * x * (3 - 2 * x)
+}
+const lerp = (a: number, b: number, t: number) => a + (b - a) * t
+
+export interface Mesh {
+  cols: number
+  rows: number
+  rest: Float32Array // x,y in model px
+  uv: Float32Array
+  index: Uint16Array | Uint32Array
+  out: Float32Array
+}
+
+export function buildMesh(layer: MbLayer): Mesh {
+  const { w, h, x, y } = layer.rect
+  const cols = clamp(Math.round(w / 22), 3, 48)
+  const rows = clamp(Math.round(h / 22), 3, 48)
+  const n = (cols + 1) * (rows + 1)
+  const rest = new Float32Array(n * 2)
+  const uv = new Float32Array(n * 2)
+  let i = 0
+  for (let r = 0; r <= rows; r++) {
+    for (let c = 0; c <= cols; c++) {
+      const u = c / cols
+      const v = r / rows
+      rest[i * 2] = x + u * w
+      rest[i * 2 + 1] = y + v * h
+      uv[i * 2] = u
+      uv[i * 2 + 1] = v
+      i++
+    }
+  }
+  const idx = n > 65535 ? new Uint32Array(cols * rows * 6) : new Uint16Array(cols * rows * 6)
+  let k = 0
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const a = r * (cols + 1) + c
+      const b = a + 1
+      const d = a + cols + 1
+      const e = d + 1
+      idx[k++] = a
+      idx[k++] = b
+      idx[k++] = d
+      idx[k++] = b
+      idx[k++] = e
+      idx[k++] = d
+    }
+  }
+  return { cols, rows, rest, uv, index: idx, out: new Float32Array(n * 2) }
+}
+
+/** Opacity of a layer for the current pose (eye/mouth swaps, expressions). */
+export function layerAlpha(layer: MbLayer, pose: Pose, model: MbModel): number {
+  if (!layer.visible) return 0
+  let a = layer.opacity
+  const exprTotal = Object.values(pose.expressions).reduce((s, v) => Math.max(s, v), 0)
+  switch (layer.role) {
+    case 'eye': {
+      const o = layer.side === 'L' ? pose.eyeL : pose.eyeR
+      const hasClosed = model.layers.some((l) => l.role === 'eyeClosed' && l.side === layer.side)
+      a *= hasClosed ? smooth(0.08, 0.5, o) : 1
+      break
+    }
+    case 'eyeClosed': {
+      const o = layer.side === 'L' ? pose.eyeL : pose.eyeR
+      a *= 1 - smooth(0.35, 0.8, o)
+      break
+    }
+    case 'mouthHalf': {
+      const o = pose.mouth
+      a *= smooth(0.08, 0.3, o) * (1 - smooth(0.55, 0.8, o))
+      break
+    }
+    case 'mouthOpen': {
+      const hasHalf = model.layers.some((l) => l.role === 'mouthHalf')
+      a *= hasHalf ? smooth(0.5, 0.8, pose.mouth) : smooth(0.08, 0.6, pose.mouth)
+      break
+    }
+    case 'expression':
+      a *= pose.expressions[layer.expression ?? ''] ?? 0
+      return a
+  }
+  // Expressions sit on top of eyes/mouth; nothing to do for base layers.
+  void exprTotal
+  return a
+}
+
+function rot(p: Vec2, c: Vec2, ang: number): Vec2 {
+  if (ang === 0) return p
+  const s = Math.sin(ang)
+  const co = Math.cos(ang)
+  const dx = p.x - c.x
+  const dy = p.y - c.y
+  return { x: c.x + dx * co - dy * s, y: c.y + dx * s + dy * co }
+}
+
+/**
+ * Global transform for a point belonging to a group. `depth` drives the head parallax.
+ * Exposed so physics roots follow the exact same motion as the meshes.
+ */
+export function transformPoint(
+  model: MbModel,
+  group: MbLayer['group'],
+  depth: number,
+  px: number,
+  py: number,
+  pose: Pose,
+  sphere = true
+): Vec2 {
+  const rig = model.rig
+  const C = rig.faceCenter
+  const R = rig.faceRadius
+  let x = px
+  let y = py
+
+  if (group === 'head') {
+    const par = rig.head.parallax
+    const u = clamp((x - C.x) / R.x, -1.6, 1.6)
+    const v = clamp((y - C.y) / R.y, -1.6, 1.6)
+    const z = sphere ? Math.sqrt(Math.max(0, 1 - (u * u + v * v) * 0.45)) : 0
+    const K = 0.13 * par
+    const dz = depth + 0.38 * z
+    x += pose.yaw * K * R.x * dz
+    y += pose.pitch * K * 0.8 * R.y * dz
+    // compress the side turning away, stretch the other
+    x -= pose.yaw * 0.07 * par * R.x * u * Math.abs(u) * 0.6
+    y -= pose.pitch * 0.05 * par * R.y * v * Math.abs(v) * 0.6
+    const p = rot({ x, y }, rig.neck, pose.roll)
+    x = p.x
+    y = p.y
+  }
+
+  // breathing: shoulders/chest rise, head rides along
+  const breathAmp = model.height * 0.0045 * pose.breath
+  if (group === 'head') {
+    y -= breathAmp
+  } else if (group === 'body') {
+    const w = smooth(rig.hip.y, rig.neck.y, y)
+    y -= breathAmp * w
+    x = rig.neck.x + (x - rig.neck.x) * (1 + 0.004 * pose.breath * w)
+  }
+
+  // body sway around the hip
+  if (pose.bodyRoll !== 0) {
+    const p = rot({ x, y }, rig.hip, pose.bodyRoll)
+    x = p.x
+    y = p.y
+  }
+  x += pose.bodyX
+
+  // squash & stretch around the bottom center, then lift
+  const by = model.height
+  const bx = rig.hip.x
+  x = bx + (x - bx) * (1 + pose.squash * 0.55)
+  y = by + (y - by) * (1 - pose.squash)
+  y -= pose.lift
+  return { x, y }
+}
+
+export function deformLayer(model: MbModel, layer: MbLayer, mesh: Mesh, pose: Pose) {
+  const { rest, out } = mesh
+  const r = layer.rect
+  const n = rest.length / 2
+
+  // local swaps
+  let localPivotY = 0
+  let localScaleY = 1
+  if (layer.role === 'eye' || layer.role === 'eyeClosed') {
+    const o = layer.side === 'L' ? pose.eyeL : pose.eyeR
+    localPivotY = r.y + r.h * 0.62
+    if (layer.role === 'eye') localScaleY = lerp(0.1, 1, smooth(0, 1, o))
+  } else if (layer.role === 'mouthOpen') {
+    localPivotY = r.y + r.h * 0.3
+    localScaleY = lerp(0.55, 1, smooth(0.0, 0.85, pose.mouth))
+  } else if (layer.role === 'mouthHalf') {
+    localPivotY = r.y + r.h * 0.3
+    localScaleY = lerp(0.7, 1, smooth(0.0, 0.4, pose.mouth))
+  }
+
+  const hair = layer.physics ? pose.hair[layer.id] : undefined
+  const chains = layer.physics?.chains
+
+  for (let i = 0; i < n; i++) {
+    const rx = rest[i * 2]
+    let ry = rest[i * 2 + 1]
+    if (localScaleY !== 1) ry = localPivotY + (ry - localPivotY) * localScaleY
+    const p = transformPoint(model, layer.group, layer.depth, rx, ry, pose)
+
+    if (hair && chains) {
+      let wsum = 0
+      let dx = 0
+      let dy = 0
+      for (let c = 0; c < chains.length; c++) {
+        const ch = chains[c]
+        const d = clamp((rest[i * 2 + 1] - ch.root.y) / ch.length, 0, 1)
+        if (d <= 0) continue
+        const nodes = hair[c]
+        if (!nodes) continue
+        // piecewise-linear interpolation along the strand (node 0 at 1/3, 1 at 2/3, 2 at tip)
+        const f = d * 3
+        let ox: number
+        let oy: number
+        if (f <= 1) {
+          ox = nodes[0].x * f
+          oy = nodes[0].y * f
+        } else if (f <= 2) {
+          ox = lerp(nodes[0].x, nodes[1].x, f - 1)
+          oy = lerp(nodes[0].y, nodes[1].y, f - 1)
+        } else {
+          ox = lerp(nodes[1].x, nodes[2].x, f - 2)
+          oy = lerp(nodes[1].y, nodes[2].y, f - 2)
+        }
+        const spread = Math.max(40, Math.abs(ch.length) * 0.6)
+        const wx = chains.length > 1 ? Math.exp(-(((rx - ch.anchorX) / spread) ** 2)) : 1
+        const ease = Math.pow(d, 1.25)
+        dx += ox * ease * wx
+        dy += oy * ease * wx
+        wsum += wx
+      }
+      if (wsum > 0 && chains.length > 1) {
+        dx /= wsum
+        dy /= wsum
+      }
+      p.x += dx
+      p.y += dy
+    }
+    out[i * 2] = p.x
+    out[i * 2 + 1] = p.y
+  }
+}

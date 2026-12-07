@@ -1,0 +1,216 @@
+import { useEffect, useRef, useState } from 'react'
+import { Player } from '../engine/player'
+import type { Vec2 } from '../engine/types'
+import { broadcast, feedInput } from '../live'
+import { player, useApp, type CanvasBg } from '../store'
+import { Icon } from '../ui'
+
+type HandleKey = 'neck' | 'hip' | 'faceCenter' | 'faceRadius' | 'eyeLine'
+
+export default function CanvasView() {
+  const { model, bg, set, showRig, selected, mode } = useApp()
+  const wrap = useRef<HTMLDivElement>(null)
+  const canvas = useRef<HTMLCanvasElement>(null)
+  const [zoomPct, setZoomPct] = useState(100)
+  const [, force] = useState(0)
+  const loadedFor = useRef<string | null>(null)
+
+  // create the player once
+  useEffect(() => {
+    const p = new Player(canvas.current!, { fit: 0.86 })
+    player.current = p
+    p.onFrame = (pose) => broadcast(pose)
+    const origFrame = p.frame.bind(p)
+    p.frame = (dt: number) => {
+      feedInput(dt)
+      origFrame(dt)
+    }
+    p.start()
+    return () => {
+      p.destroy()
+      player.current = null
+      loadedFor.current = null
+    }
+  }, [])
+
+  // (re)load when the model identity changes
+  useEffect(() => {
+    const p = player.current
+    if (!p || !model) return
+    const key = `${useApp.getState().modelId}:${Object.keys(model.images).join(',')}`
+    if (loadedFor.current === key) return
+    loadedFor.current = key
+    p.load(model).catch((e) => useApp.getState().notify('読み込みに失敗：' + e.message, true))
+  }, [model])
+
+  // highlight the selected layer while in layer mode
+  useEffect(() => {
+    const p = player.current
+    if (p) p.renderer.highlightLayer = mode === 'layers' ? selected : null
+  }, [selected, mode])
+
+  // overlay re-render for rig handles
+  useEffect(() => {
+    if (!showRig) return
+    let raf = 0
+    const loop = () => {
+      force((x) => x + 1)
+      raf = requestAnimationFrame(loop)
+    }
+    raf = requestAnimationFrame(loop)
+    return () => cancelAnimationFrame(raf)
+  }, [showRig])
+
+  // wheel zoom + drag pan
+  useEffect(() => {
+    const el = wrap.current!
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault()
+      const p = player.current
+      if (!p) return
+      if (e.ctrlKey || e.metaKey || Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+        const f = Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0015))
+        p.userZoom = Math.min(8, Math.max(0.2, p.userZoom * f))
+        setZoomPct(Math.round(p.userZoom * 100))
+      } else {
+        p.userPan.x -= e.deltaX
+      }
+    }
+    el.addEventListener('wheel', onWheel, { passive: false })
+    return () => el.removeEventListener('wheel', onWheel)
+  }, [])
+
+  const panRef = useRef<{ x: number; y: number } | null>(null)
+  const dragHandle = useRef<HandleKey | null>(null)
+
+  const onDown = (e: React.PointerEvent) => {
+    if (e.button === 1 || e.altKey || e.button === 2 || (e.target as HTMLElement).tagName === 'CANVAS') {
+      panRef.current = { x: e.clientX, y: e.clientY }
+      ;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
+    }
+  }
+  const onMove = (e: React.PointerEvent) => {
+    const p = player.current
+    if (!p) return
+    if (dragHandle.current && model) {
+      const r = canvas.current!.getBoundingClientRect()
+      const m = p.toModel(e.clientX - r.left, e.clientY - r.top)
+      const k = dragHandle.current
+      useApp.getState().patchModel((mm) => {
+        const rig = mm.rig
+        if (k === 'faceRadius') rig.faceRadius = { x: Math.max(10, Math.abs(m.x - rig.faceCenter.x)), y: Math.max(10, Math.abs(m.y - rig.faceCenter.y)) }
+        else if (k === 'eyeLine') rig.eyeLine = m.y
+        else rig[k] = { x: m.x, y: m.y }
+        return mm
+      })
+      return
+    }
+    if (panRef.current) {
+      p.userPan.x += e.clientX - panRef.current.x
+      p.userPan.y += e.clientY - panRef.current.y
+      panRef.current = { x: e.clientX, y: e.clientY }
+    }
+  }
+  const onUp = () => {
+    panRef.current = null
+    dragHandle.current = null
+  }
+
+  const fit = () => {
+    const p = player.current
+    if (!p) return
+    p.userZoom = 1
+    p.userPan = { x: 0, y: 0 }
+    setZoomPct(100)
+  }
+
+  const p = player.current
+  const handles: { k: HandleKey; at: Vec2; label: string }[] = []
+  if (showRig && model && p) {
+    const r = model.rig
+    handles.push(
+      { k: 'faceCenter', at: r.faceCenter, label: '顔の中心' },
+      { k: 'faceRadius', at: { x: r.faceCenter.x + r.faceRadius.x, y: r.faceCenter.y + r.faceRadius.y }, label: '顔の大きさ' },
+      { k: 'neck', at: r.neck, label: '首（回転の軸）' },
+      { k: 'hip', at: r.hip, label: '腰（ゆれの軸）' },
+      { k: 'eyeLine', at: { x: r.faceCenter.x - r.faceRadius.x * 1.4, y: r.eyeLine }, label: '目の高さ' }
+    )
+  }
+
+  const BGS: [CanvasBg, string, string][] = [
+    ['dark', '#16161a', 'ダーク'],
+    ['checker', 'repeating-conic-gradient(#3a3a40 0 25%, #222226 0 50%) 0 0 / 8px 8px', '透過'],
+    ['light', '#ecebe7', 'ライト'],
+    ['green', '#00b140', 'グリーンバック'],
+    ['blue', '#0047bb', 'ブルーバック']
+  ]
+
+  return (
+    <div
+      ref={wrap}
+      className={`canvas-wrap bg-${bg}`}
+      onPointerDown={onDown}
+      onPointerMove={onMove}
+      onPointerUp={onUp}
+      onContextMenu={(e) => e.preventDefault()}
+    >
+      <canvas ref={canvas} />
+      {showRig && p && model && (
+        <svg className="overlay">
+          {(() => {
+            const c = p.toScreen(model.rig.faceCenter.x, model.rig.faceCenter.y)
+            const rx = model.rig.faceRadius.x * p.view.zoom
+            const ry = model.rig.faceRadius.y * p.view.zoom
+            const e = p.toScreen(0, model.rig.eyeLine)
+            return (
+              <>
+                <ellipse cx={c.x} cy={c.y} rx={rx} ry={ry} fill="none" stroke="#ff5a1f" strokeDasharray="4 4" strokeWidth={1.2} opacity={0.8} />
+                <line x1={c.x - rx * 1.4} x2={c.x + rx * 1.4} y1={e.y} y2={e.y} stroke="#ff5a1f" strokeWidth={1} opacity={0.5} />
+              </>
+            )
+          })()}
+          {handles.map((h) => {
+            const s = p.toScreen(h.at.x, h.at.y)
+            return (
+              <g
+                key={h.k}
+                className="handle"
+                onPointerDown={(e) => {
+                  e.stopPropagation()
+                  dragHandle.current = h.k
+                  ;(e.currentTarget.ownerSVGElement?.parentElement as HTMLElement)?.setPointerCapture(e.pointerId)
+                }}
+              >
+                <circle cx={s.x} cy={s.y} r={9} fill="rgba(255,90,31,0.18)" />
+                <circle cx={s.x} cy={s.y} r={4.5} fill="#ff5a1f" stroke="#fff" strokeWidth={1.5} />
+                <text x={s.x + 12} y={s.y + 4} fill="#f3f2ef" fontSize={11} fontWeight={600} style={{ paintOrder: 'stroke', stroke: '#0b0b0d', strokeWidth: 3 }}>
+                  {h.label}
+                </text>
+              </g>
+            )
+          })}
+        </svg>
+      )}
+      <div className="hud tl">
+        <div className="glass">
+          <button className="btn ghost icon" title="全体を表示" onClick={fit}>
+            <Icon name="fit" />
+          </button>
+          <span className="mono muted" style={{ fontSize: 11, padding: '0 6px', minWidth: 42 }}>
+            {zoomPct}%
+          </span>
+        </div>
+        <div className="glass" style={{ gap: 4, padding: '4px 5px' }}>
+          {BGS.map(([k, c, label]) => (
+            <span key={k} className={`swatch ${bg === k ? 'on' : ''}`} title={label} style={{ background: c }} onClick={() => set({ bg: k })} />
+          ))}
+        </div>
+        <div className="glass">
+          <button className={`btn ghost ${showRig ? 'on' : ''}`} style={showRig ? { color: 'var(--accent-hi)' } : undefined} onClick={() => set({ showRig: !showRig })}>
+            基準点
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+}

@@ -1,0 +1,104 @@
+// Live input controller: camera + mic -> player input, and pose broadcast to OBS/overlay.
+import type { Pose } from './engine/animator'
+import { FaceTracker, type FaceFrame } from './tracking/face'
+import { VoiceMeter } from './tracking/audio'
+import { player, useApp } from './store'
+
+export const live = {
+  face: null as FaceTracker | null,
+  voice: new VoiceMeter(),
+  lastFace: null as FaceFrame | null,
+  micMouth: true,
+  manual: { yaw: 0, pitch: 0 },
+  level: 0,
+  broadcasting: true,
+  lastSend: 0
+}
+
+export async function setCamera(on: boolean) {
+  const s = useApp.getState()
+  if (on) {
+    if (!live.face) live.face = new FaceTracker((f) => (live.lastFace = f))
+    live.face.mirror = s.settings?.mirror ?? true
+    try {
+      await live.face.start(s.settings?.cameraId || undefined)
+      s.set({ camOn: true })
+    } catch (e) {
+      s.notify('カメラを開けませんでした：' + (e as Error).message, true)
+      s.set({ camOn: false })
+    }
+  } else {
+    live.face?.stop()
+    live.lastFace = null
+    s.set({ camOn: false })
+  }
+}
+
+export async function setMic(on: boolean) {
+  const s = useApp.getState()
+  if (on) {
+    try {
+      await live.voice.start(s.settings?.micId || undefined)
+      s.set({ micOn: true })
+    } catch (e) {
+      s.notify('マイクを開けませんでした：' + (e as Error).message, true)
+      s.set({ micOn: false })
+    }
+  } else {
+    live.voice.stop()
+    s.set({ micOn: false })
+  }
+}
+
+/** Called every frame before the animator steps. */
+export function feedInput(dt: number) {
+  const p = player.current
+  if (!p || !p.animator) return
+  const inp = p.input
+  const f = live.lastFace
+  const v = live.voice.sample(dt)
+  live.level = v.level
+  if (f && f.found) {
+    inp.yaw = f.yaw
+    inp.pitch = f.pitch
+    inp.roll = f.roll
+    inp.eyeL = f.eyeL
+    inp.eyeR = f.eyeR
+    inp.bodyX = f.bodyX * 0.6
+    inp.mouth = Math.max(f.mouth, live.micMouth ? v.mouth : 0)
+    p.animator.trackedEyes = true
+    p.animator.trackedHead = true
+  } else {
+    inp.yaw = live.manual.yaw
+    inp.pitch = live.manual.pitch
+    inp.roll = 0
+    inp.bodyX = 0
+    inp.eyeL = 1
+    inp.eyeR = 1
+    inp.mouth = live.micMouth ? v.mouth : 0
+    p.animator.trackedEyes = false
+    p.animator.trackedHead = false
+  }
+  inp.voice = v.level
+}
+
+/** Pose -> compact JSON for the OBS stage / overlay window. */
+export function broadcast(pose: Pose) {
+  if (!live.broadcasting) return
+  const now = performance.now()
+  if (now - live.lastSend < 15) return
+  live.lastSend = now
+  const r = (x: number) => Math.round(x * 1000) / 1000
+  const hair: Record<string, number[][]> = {}
+  for (const [k, chains] of Object.entries(pose.hair)) hair[k] = chains.map((c) => c.flatMap((n) => [r(n.x), r(n.y)]))
+  window.mb.live.pose(
+    JSON.stringify({
+      type: 'pose',
+      p: [r(pose.yaw), r(pose.pitch), r(pose.roll), r(pose.eyeL), r(pose.eyeR), r(pose.mouth), r(pose.bodyRoll), r(pose.bodyX), r(pose.breath), r(pose.lift), r(pose.squash)],
+      e: pose.expressions,
+      h: hair
+    })
+  )
+}
+
+export { decodePose } from './engine/posecodec'
