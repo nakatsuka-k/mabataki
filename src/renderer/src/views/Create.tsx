@@ -3,7 +3,7 @@ import { createModel, openModel } from '../modelio'
 import { EXPR_PROMPT } from '../pipeline/expressions'
 import { runPipeline, type StepId, type StepState } from '../pipeline/run'
 import { useApp } from '../store'
-import { Icon, Logo, Toggle } from '../ui'
+import { Hint, Icon, Logo, Toggle } from '../ui'
 import { KeyChips, TopBar } from './Home'
 
 const STEP_LABEL: Record<StepId, string> = {
@@ -131,31 +131,39 @@ export default function Create() {
                   <input className="input" placeholder="空欄ならAIが提案します" value={name} onChange={(e) => setName(e.target.value)} />
                 </div>
                 <div className="opt">
-                  <span className="t">AIで絵を読む</span>
-                  <span className="d">顔の位置・髪の長さ・キャラの雰囲気を読み取ってリグの初期値に使います。Claude（推奨）か Gemini のキー。</span>
+                  <span className="t">
+                    <Icon name="eye" size={15} /> AIで絵を読む <Hint text="顔の位置や髪の長さを読み取り、動きの初期値にします（Claude か Gemini）" />
+                  </span>
+                  <span className="d">顔と髪の位置を読み取る</span>
                   <Toggle on={useAnalysis && hasAnalysisKey} onChange={(v) => (hasAnalysisKey ? setUseAnalysis(v) : set({ settingsOpen: 'keys' }))} />
                 </div>
                 <div className="opt">
-                  <span className="t">AIでパーツと差分を描く</span>
-                  <span className="d">色分けマップ・目閉じ・口開きを描かせ、元絵との差分からレイヤーを正確に切り出します。Gemini か OpenAI のキー。</span>
+                  <span className="t">
+                    <Icon name="palette" size={15} /> AIで差分を描く <Hint text="目閉じ・口開き・色分けを描かせて、元の絵との差からパーツを作ります（Gemini か OpenAI）" />
+                  </span>
+                  <span className="d">目閉じ・口開き・色分け</span>
                   <Toggle on={useImageAI && hasImageKey} onChange={(v) => (hasImageKey ? setUseImageAI(v) : set({ settingsOpen: 'keys' }))} />
                 </div>
                 {useImageAI && hasImageKey && (
                   <>
                     <div className="opt">
-                      <span className="t">髪と体をパーツとして描き直す（推奨）</span>
-                      <span className="d">
-                        髪なしの顔・前髪・後ろ髪・首から下・頭の飾りを、AIに1枚ずつ描かせます。描いたパーツはモデルに保存され、あとから1枚ずつ描き直せます。元の絵を切り抜かないので、髪のフチがギザギザにならず、隠れていた所もきれいに描かれます。オフにすると元の絵から切り分けます（元の絵に忠実ですが、境目が粗くなります）。
+                      <span className="t">
+                        <Icon name="layersStack" size={15} /> パーツを描き直す <Hint text="髪なしの顔・前髪・後ろ髪・体・頭の飾りを1枚ずつ描かせます。縁がギザギザにならず、あとから1枚ずつ描き直せます。オフにすると元の絵から切り抜きます" />
                       </span>
+                      <span className="d">推奨・縁がきれい</span>
                       <Toggle on={parts} onChange={setParts} />
                     </div>
                     <div className="opt">
-                      <span className="t">口の半開きも作る</span>
-                      <span className="d">口パクが3段階になり、しゃべりが自然になります。</span>
+                      <span className="t">
+                        <Icon name="mic" size={15} /> 口の半開き
+                      </span>
+                      <span className="d">口パクが3段階に</span>
                       <Toggle on={mouthHalf} onChange={setMouthHalf} />
                     </div>
                     <div className="field">
-                      <label>表情（あとからも追加できます）</label>
+                      <label>
+                        <Icon name="smile" size={14} /> 表情
+                      </label>
                       <div className="row" style={{ flexWrap: 'wrap', gap: 6 }}>
                         {EXPRESSIONS.map((e) => (
                           <span key={e} className={`chip ${exprs.includes(e) ? 'on' : ''}`} onClick={() => setExprs((x) => (x.includes(e) ? x.filter((y) => y !== e) : [...x, e]))}>
@@ -168,7 +176,7 @@ export default function Create() {
                 )}
                 {!hasImageKey && (
                   <div className="note warn">
-                    画像AIのキーが無いので、色と形から自動で分けます（精度は下がります）。
+                    画像AIのキーが無いため、色と形だけで分けます。
                     <br />
                     <a style={{ color: 'inherit', textDecoration: 'underline', cursor: 'pointer' }} onClick={() => set({ settingsOpen: 'keys' })}>
                       Gemini キーを設定する
@@ -176,7 +184,8 @@ export default function Create() {
                   </div>
                 )}
                 <div className="note">
-                  画像AIを {imageCalls} 回、解析AIを {useAnalysis && hasAnalysisKey ? 1 : 0} 回呼びます。目安：Gemini 3.1 Flash Image で1回あたり数円。料金は各社のアカウントに請求されます。
+                  AI {imageCalls + (useAnalysis && hasAnalysisKey ? 1 : 0)} 回・1回数円
+                  <Hint text="料金は各AIサービスのアカウントに請求されます（Gemini 3.1 Flash Image で1回あたり数円）" />
                 </div>
               </>
             ) : (
@@ -206,10 +215,10 @@ export default function Create() {
           <footer>
             {!running && (
               <button className="btn primary lg" onClick={start}>
-                {failed ? 'もう一度' : 'モデルをつくる'}
+                <Icon name={failed ? 'refresh' : 'spark'} size={16} /> {failed ? 'もう一度' : 'モデルをつくる'}
               </button>
             )}
-            {running && <span className="muted" style={{ fontSize: 12 }}>{parts ? '1〜2分' : '30秒〜1分'}ほどかかります。差分は届いた順に左下へ並びます。</span>}
+            {running && <span className="muted" style={{ fontSize: 12 }}>{parts ? '1〜2分' : '30秒〜1分'}ほどかかります</span>}
           </footer>
         </aside>
       </div>

@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useApp } from '../store'
-import { Icon, Seg, Toggle } from '../ui'
+import { Hint, Icon, Seg, Toggle } from '../ui'
+import { getLang, setLang, type Lang } from '../i18n'
 
 type Tab = 'keys' | 'models' | 'output' | 'about'
 
@@ -119,14 +120,14 @@ export default function SettingsModal() {
         <nav>
           {(
             [
-              ['keys', 'AIキー'],
-              ['models', 'AIモデル'],
-              ['output', '配信・操作'],
-              ['about', 'このアプリ']
-            ] as [Tab, string][]
-          ).map(([k, l]) => (
+              ['keys', 'AIキー', 'key'],
+              ['models', 'AIモデル', 'spark'],
+              ['output', '配信・操作', 'live'],
+              ['about', 'このアプリ', 'info']
+            ] as [Tab, string, string][]
+          ).map(([k, l, ic]) => (
             <button key={k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>
-              {l}
+              <Icon name={ic} size={15} /> {l}
             </button>
           ))}
         </nav>
@@ -134,8 +135,9 @@ export default function SettingsModal() {
           {tab === 'keys' && (
             <>
               <h2>AIキー</h2>
-              <p className="muted" style={{ margin: 0, fontSize: 12, lineHeight: 1.7 }}>
-                キーはこのパソコンの中だけに暗号化して保存され（macOS キーチェーン / Windows DPAPI）、各社のAPIへ直接送られます。料金は各社のアカウントに請求されます。
+              <p className="muted small" style={{ margin: 0 }}>
+                キーはこのPCに暗号化して保存し、各社へ直接送ります
+                <Hint text="macOS キーチェーン / Windows DPAPI で保存します。料金は各社のアカウントに請求されます" />
               </p>
               {PROVIDERS.map((p) => (
                 <KeyCard key={p.id} p={p} />
@@ -194,10 +196,26 @@ export default function SettingsModal() {
                 />
               </div>
               <div className="row between">
+                <div style={{ fontWeight: 600 }}>
+                  <Icon name="globe" size={14} /> 言語 / Language
+                </div>
+                <Seg<string>
+                  value={settings.lang || (getLang() === 'en' ? 'en' : 'ja')}
+                  onChange={(v) => {
+                    save({ lang: v })
+                    setLang(v as Lang)
+                  }}
+                  options={[
+                    ['ja', '日本語'],
+                    ['en', 'English']
+                  ]}
+                />
+              </div>
+              <div className="row between">
                 <div>
                   <div style={{ fontWeight: 600 }}>グローバルショートカット</div>
                   <div className="muted" style={{ fontSize: 11.5 }}>
-                    他のアプリを使っている間も {useApp.getState().platform === 'darwin' ? '⌘' : 'Ctrl'}+Shift+キー でジャンプや表情を出せます
+                    他のアプリ使用中も {useApp.getState().platform === 'darwin' ? '⌘' : 'Ctrl'}+Shift+キー で操作
                   </div>
                 </div>
                 <Toggle on={settings.globalHotkeys} onChange={(v) => save({ globalHotkeys: v })} />
@@ -205,7 +223,7 @@ export default function SettingsModal() {
               <div className="row between">
                 <div>
                   <div style={{ fontWeight: 600 }}>カメラを鏡写しにする</div>
-                  <div className="muted" style={{ fontSize: 11.5 }}>右を向くとモデルも画面の右を向きます</div>
+                  <div className="muted" style={{ fontSize: 11.5 }}>右を向くと画面でも右を向く</div>
                 </div>
                 <Toggle on={settings.mirror} onChange={(v) => save({ mirror: v })} />
               </div>
@@ -217,10 +235,10 @@ export default function SettingsModal() {
               <p className="muted" style={{ margin: 0, lineHeight: 1.8 }}>
                 バージョン <span className="mono">{version}</span>
                 <br />
-                一枚絵から、配信で動くVTuberモデルを。オープンソース（MIT）。
+                一枚絵から、配信で動くモデルを。MIT ライセンス
               </p>
               <div className="row">
-                <button className="btn" onClick={() => window.mb.openExternal('https://mabataki.pages.dev')}>
+                <button className="btn" onClick={() => window.mb.openExternal('https://mabataki-bps.pages.dev')}>
                   公式サイト
                 </button>
                 <button className="btn" onClick={() => window.mb.openExternal('https://github.com/nakatsuka-k/mabataki')}>

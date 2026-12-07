@@ -1,11 +1,33 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { importMbtk, openModel, refreshList } from '../modelio'
 import { useApp } from '../store'
 import { Icon, Logo, timeAgo, useDismiss } from '../ui'
+import { getLang, onLang, setLang, type Lang } from '../i18n'
 
 export function TopBar({ children }: { children?: React.ReactNode }) {
   const { platform } = useApp()
   return <header className={`topbar drag ${platform === 'darwin' ? 'mac' : 'win'}`}>{children}</header>
+}
+
+/** 日本語 ⇄ English, right in the top bar. */
+export function LangButton() {
+  const [l, setL] = useState(getLang())
+  useEffect(() => onLang(setL) as () => void, [])
+  return (
+    <button
+      className="btn ghost nodrag langbtn"
+      data-notr
+      title={l === 'ja' ? 'English' : '日本語'}
+      onClick={async () => {
+        const next: Lang = l === 'ja' ? 'en' : 'ja'
+        setLang(next)
+        const r = await window.mb.settings.set({ lang: next })
+        if (r.settings) useApp.getState().set({ settings: r.settings })
+      }}
+    >
+      <Icon name="globe" size={14} /> {l === 'ja' ? 'EN' : 'JA'}
+    </button>
+  )
 }
 
 export function KeyChips() {
@@ -101,6 +123,7 @@ export default function Home() {
         </div>
         <div className="spacer" />
         <KeyChips />
+        <LangButton />
         <button className="btn ghost icon nodrag" title="設定" onClick={() => set({ settingsOpen: true })}>
           <Icon name="gear" />
         </button>
@@ -113,7 +136,7 @@ export default function Home() {
             まばたきする。
           </h1>
           <p className="home-sub">
-            立ち絵を1枚入れると、髪・顔・目・口をパーツに分けて動かせるようにします。カメラに合わせて首をふり、しゃべれば口が動く。そのまま配信に出せます。
+            立ち絵1枚から、配信で動くモデルを。
           </p>
           <div
             className={`dropzone ${over ? 'over' : ''}`}
@@ -140,22 +163,22 @@ export default function Home() {
             </div>
             <div className="dz-inner">
               <Icon name="image" size={28} stroke={1.4} />
-              <strong>立ち絵をここにドロップ、またはクリックして選ぶ</strong>
-              <span>PNG、JPG、WebP。正面向きで顔がはっきり見える絵がきれいに仕上がります。</span>
+              <strong>立ち絵をドロップ</strong>
+              <span>またはクリックして選ぶ（PNG・JPG・WebP）</span>
             </div>
           </div>
           <div className="steps-inline">
             <span>
-              <b>1</b>絵を読む
+              <Icon name="eye" size={14} />絵を読む
             </span>
             <span>
-              <b>2</b>パーツを描かせる
+              <Icon name="layersStack" size={14} />パーツを描く
             </span>
             <span>
-              <b>3</b>動きをつける
+              <Icon name="motion" size={14} />動きをつける
             </span>
             <span>
-              <b>4</b>配信に出す
+              <Icon name="live" size={14} />配信に出す
             </span>
           </div>
         </section>
@@ -169,12 +192,12 @@ export default function Home() {
           <div className="model-list">
             {models.length === 0 && (
               <div className="empty">
-                まだモデルがありません。左に立ち絵をドロップしてください。
+                まだモデルがありません
                 <br />
-                AIキーが無くても、サンプルの子で動きを試せます。
+                キーが無くても、サンプルで試せます
                 <div style={{ marginTop: 14 }}>
                   <button className="btn primary nodrag" onClick={sample}>
-                    サンプルを開く
+                    <Icon name="play" size={14} /> サンプルを開く
                   </button>
                 </div>
               </div>

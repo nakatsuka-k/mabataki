@@ -5,7 +5,7 @@ import { live, setCamera, setMic } from '../live'
 import { loadGen, redrawParts, REDRAWABLE, runExpression } from '../pipeline/run'
 import { openModel, saveModel } from '../modelio'
 import { player, useApp } from '../store'
-import { Icon, Slider, Toggle } from '../ui'
+import { Hint, Icon, Slider, Toggle } from '../ui'
 
 const ROLE_LABEL: Record<LayerRole, string> = {
   body: '体',
@@ -84,10 +84,12 @@ function GeneratedParts() {
   if (none)
     return (
       <div className="section">
-        <h3>AIが描いたパーツ</h3>
-        <p className="muted" style={{ fontSize: 12, lineHeight: 1.7, margin: 0 }}>
-          このモデルには描いたパーツが保存されていません。v0.11 以降で作ったモデルは、髪・体・頭の飾りをここから1枚ずつ描き直せます。
-        </p>
+        <h3>
+          <span className="ht">
+            <Icon name="layersStack" size={14} /> AIが描いたパーツ
+          </span>
+        </h3>
+        <p className="muted small">v0.11 より前のモデルのため、描き直しは使えません</p>
       </div>
     )
   if (!thumbs) return null
@@ -124,10 +126,12 @@ function GeneratedParts() {
   const grade = (v?: number) => (v == null ? null : v >= 0.9 ? 'good' : v >= 0.8 ? 'ok' : 'bad')
   return (
     <div className="section">
-      <h3>AIが描いたパーツ</h3>
-      <p className="muted" style={{ fontSize: 12, lineHeight: 1.6, margin: '0 0 10px' }}>
-        数字は、元の絵と重なっている割合です。ずれているパーツを選んで描き直すと、そのパーツだけ描き直して組み直します。
-      </p>
+      <h3>
+        <span className="ht">
+          <Icon name="layersStack" size={14} /> AIが描いたパーツ
+          <Hint text="% は元の絵と重なっている割合。ずれたパーツを選んで描き直すと、そのパーツだけ描き直して組み直します" />
+        </span>
+      </h3>
       <div className="genparts">
         {thumbs.nohair && (
           <figure className="gp fixed" title="髪なしの土台は、顔・目・口・表情の元になるため、ここでは描き直せません">
@@ -210,10 +214,12 @@ export function LayerInspector() {
       <>
         <GeneratedParts />
         <div className="section">
-          <h3>レイヤー</h3>
-          <p className="muted" style={{ fontSize: 12, lineHeight: 1.7, margin: 0 }}>
-            左の一覧からレイヤーを選ぶと、奥行き・揺れ・表示を調整できます。キャンバス左上の「基準点」で首や顔の中心をドラッグして直せます。
-          </p>
+          <h3>
+            <span className="ht">
+              <Icon name="layers" size={14} /> レイヤー
+            </span>
+          </h3>
+          <p className="muted small">左の一覧から選ぶと、奥行きや揺れを調整できます</p>
         </div>
       </>
     )
@@ -412,7 +418,9 @@ export function MotionInspector() {
     <>
       <div className="section">
         <h3>
-          向きを試す <small>ドラッグ · ダブルクリックで中央</small>
+          <span className="ht">
+            <Icon name="cursor" size={14} /> 向きを試す <Hint text="ドラッグで向きを変えます。ダブルクリックで正面に戻ります" />
+          </span>
         </h3>
         <div
           className="xy"
@@ -448,41 +456,64 @@ export function MotionInspector() {
         </div>
       </div>
       <div className="section">
-        <h3>頭</h3>
+        <h3>
+          <span className="ht">
+            <Icon name="face" size={14} /> 頭
+          </span>
+        </h3>
         <Slider name="左右の向き" value={r.head.yaw} min={0} max={2} onChange={(v) => rig((x) => (x.head.yaw = v))} />
         <Slider name="上下の向き" value={r.head.pitch} min={0} max={2} onChange={(v) => rig((x) => (x.head.pitch = v))} />
         <Slider name="かしげ角度" value={r.head.roll} min={0} max={30} step={0.5} onChange={(v) => rig((x) => (x.head.roll = v))} fmt={(v) => `${v.toFixed(0)}°`} />
         <Slider name="立体感" value={r.head.parallax} min={0} max={2} onChange={(v) => rig((x) => (x.head.parallax = v))} />
       </div>
       <div className="section">
-        <h3>髪</h3>
+        <h3>
+          <span className="ht">
+            <Icon name="wiggle" size={14} /> 髪
+          </span>
+        </h3>
         <Slider name="かたさ" value={r.hair.stiffness} min={0} max={1} onChange={(v) => rig((x) => (x.hair.stiffness = v))} />
         <Slider name="おさまり" value={r.hair.damping} min={0} max={1} onChange={(v) => rig((x) => (x.hair.damping = v))} />
         <Slider name="揺れ幅" value={r.hair.amount} min={0} max={2} onChange={(v) => rig((x) => (x.hair.amount = v))} />
         <Slider name="そよ風" value={r.hair.wind} min={0} max={1} onChange={(v) => rig((x) => (x.hair.wind = v))} />
       </div>
       <div className="section">
-        <h3>体と呼吸</h3>
+        <h3>
+          <span className="ht">
+            <Icon name="user" size={14} /> 体と呼吸
+          </span>
+        </h3>
         <Slider name="体のゆれ" value={r.body.sway} min={0} max={2} onChange={(v) => rig((x) => (x.body.sway = v))} />
         <Slider name="頭への追従" value={r.body.follow} min={0} max={1} onChange={(v) => rig((x) => (x.body.follow = v))} />
         <Slider name="呼吸の大きさ" value={r.breath.amount} min={0} max={2} onChange={(v) => rig((x) => (x.breath.amount = v))} />
         <Slider name="呼吸の速さ" value={r.breath.speed} min={0.3} max={2} onChange={(v) => rig((x) => (x.breath.speed = v))} />
       </div>
       <div className="section">
-        <h3>ジャンプ</h3>
+        <h3>
+          <span className="ht">
+            <Icon name="jump" size={14} /> ジャンプ
+          </span>
+        </h3>
         <Slider name="高さ" value={r.bounce.height} min={0} max={2} onChange={(v) => rig((x) => (x.bounce.height = v))} />
         <Slider name="つぶれ・伸び" value={r.bounce.squash} min={0} max={2} onChange={(v) => rig((x) => (x.bounce.squash = v))} />
         <Slider name="声で跳ねる" value={r.voiceHop} min={0} max={2} onChange={(v) => rig((x) => (x.voiceHop = v))} fmt={(v) => (v === 0 ? 'オフ' : v.toFixed(2))} />
       </div>
       <div className="section">
-        <h3>待機モーション</h3>
+        <h3>
+          <span className="ht">
+            <Icon name="pause" size={14} /> 待機モーション
+          </span>
+        </h3>
         <Slider name="ゆらぎ" value={r.idle.motion} min={0} max={2} onChange={(v) => rig((x) => (x.idle.motion = v))} />
         <Slider name="まばたき間隔（最短）" value={r.idle.blinkMin} min={0.8} max={6} step={0.1} onChange={(v) => rig((x) => (x.idle.blinkMin = Math.min(v, x.idle.blinkMax)))} fmt={(v) => `${v.toFixed(1)}s`} />
         <Slider name="まばたき間隔（最長）" value={r.idle.blinkMax} min={1.5} max={10} step={0.1} onChange={(v) => rig((x) => (x.idle.blinkMax = Math.max(v, x.idle.blinkMin)))} fmt={(v) => `${v.toFixed(1)}s`} />
       </div>
       <div className="section">
         <h3>
-          表情 <small>{model.expressions.length} 個</small>
+          <span className="ht">
+            <Icon name="smile" size={14} /> 表情 <small>{model.expressions.length}</small>
+            <Hint text="画像AIに表情だけ描き替えさせ、違う部分だけをレイヤーにします" />
+          </span>
         </h3>
         <div className="stack">
           {model.expressions.map((e, i) => (
@@ -522,9 +553,7 @@ export function MotionInspector() {
               {busy ? '生成中…' : '追加'}
             </button>
           </div>
-          <span className="muted" style={{ fontSize: 11 }}>
-            画像AIに表情だけ描き替えさせて、違う部分だけをレイヤーにします。
-          </span>
+
         </div>
       </div>
     </>
@@ -586,7 +615,10 @@ export function LiveInspector() {
     <>
       <div className="section">
         <h3>
-          OBS に出す
+          <span className="ht">
+            <Icon name="live" size={14} /> OBS に出す
+            <Hint text="OBS の「ソース ＋ → ブラウザ」にURLを貼り、幅 1080・高さ 1920 などに。背景は透明、保存するとすぐ反映されます" />
+          </span>
           <span className="row" style={{ gap: 6, fontWeight: 500, fontSize: 11 }}>
             <span className={`dot ${status?.clients ? 'live' : ''}`} />
             {status?.clients ? `${status.clients} 件接続中` : '未接続'}
@@ -606,9 +638,7 @@ export function LiveInspector() {
               <Icon name="copy" size={14} />
             </button>
           </div>
-          <span className="muted" style={{ fontSize: 11.5, lineHeight: 1.6 }}>
-            OBS の「ソース ＋ → ブラウザ」にこのURLを貼り、幅 1080・高さ 1920 などにします。背景は自動で透明です。保存すると即反映されます。
-          </span>
+
           <button
             className="btn"
             onClick={() => (status?.overlay ? window.mb.live.closeOverlay() : modelId && window.mb.live.openOverlay(modelId))}
@@ -619,15 +649,19 @@ export function LiveInspector() {
         </div>
       </div>
       <div className="section">
-        <h3>カメラが無いとき</h3>
+        <h3>
+          <span className="ht">
+            <Icon name="cursor" size={14} /> カメラが無いとき
+          </span>
+        </h3>
         <div className="seg" style={{ width: '100%' }}>
           {(
             [
-              ['mouse', 'マウスを追う'],
-              ['auto', 'おまかせ'],
-              ['off', '動かさない']
+              ['mouse', 'マウス', 'cursor'],
+              ['auto', 'おまかせ', 'wand'],
+              ['off', '止める', 'pause']
             ] as const
-          ).map(([k, label]) => (
+          ).map(([k, label, icon]) => (
             <button
               key={k}
               className={idleMode === k ? 'on' : ''}
@@ -639,21 +673,20 @@ export function LiveInspector() {
                 saveSetting({ idleMode: k })
               }}
             >
-              {label}
+              <Icon name={icon} size={14} /> {label}
             </button>
           ))}
         </div>
-        <p className="muted" style={{ fontSize: 11.5, lineHeight: 1.6, margin: '8px 0 0' }}>
-          {idleMode === 'mouse'
-            ? 'デスクトップのマウスカーソルを目で追います。目が先に動き、頭が少し遅れてついてきます。'
-            : idleMode === 'auto'
-              ? '見回したり、表情を変えたり、うなずいたりを自動で続けます。マイクがオンなら口は声で動きます。'
-              : '正面を向いたまま、まばたきと呼吸だけします。'}
+        <p className="muted small" style={{ marginTop: 8 }}>
+          {idleMode === 'mouse' ? 'カーソルを目で追う' : idleMode === 'auto' ? '見回す・表情・うなずきを自動で' : 'まばたきと呼吸だけ'}
         </p>
       </div>
       <div className="section">
         <h3>
-          カメラで動かす <Toggle on={camOn} onChange={(v) => setCamera(v)} />
+          <span className="ht">
+            <Icon name="camera" size={14} /> カメラで動かす
+          </span>
+          <Toggle on={camOn} onChange={(v) => setCamera(v)} />
         </h3>
         <div className="stack">
           {camOn && (
@@ -703,7 +736,10 @@ export function LiveInspector() {
       </div>
       <div className="section">
         <h3>
-          マイクで口パク <Toggle on={micOn} onChange={(v) => setMic(v)} />
+          <span className="ht">
+            <Icon name="mic" size={14} /> マイクで口パク
+          </span>
+          <Toggle on={micOn} onChange={(v) => setMic(v)} />
         </h3>
         <div className="stack">
           <div className="meter">
@@ -768,7 +804,11 @@ export function LiveInspector() {
         </div>
       </div>
       <div className="section">
-        <h3>ショートカット</h3>
+        <h3>
+          <span className="ht">
+            <Icon name="key" size={14} /> ショートカット
+          </span>
+        </h3>
         <table className="table">
           <tbody>
             {[
@@ -789,8 +829,8 @@ export function LiveInspector() {
             ))}
           </tbody>
         </table>
-        <p className="muted" style={{ fontSize: 11.5, lineHeight: 1.6, marginBottom: 0 }}>
-          配信中に他のアプリを使っていても {useApp.getState().platform === 'darwin' ? '⌘' : 'Ctrl'}+Shift+J（ジャンプ）・H・N・T・W・0〜4 が効きます。
+        <p className="muted small" style={{ marginBottom: 0 }}>
+          他のアプリ使用中も {useApp.getState().platform === 'darwin' ? '⌘' : 'Ctrl'}+Shift+キー で操作できます
         </p>
       </div>
     </>
@@ -807,9 +847,9 @@ export function MotionPad() {
     if (m === 'hop') set({ hopping: !hopping })
   }
   const btn = (m: MotionName, label: string, key: string) => (
-    <button className={`padbtn ${m === 'hop' && hopping ? 'on' : ''}`} onClick={() => fire(m)}>
+    <button className={`padbtn ${m === 'hop' && hopping ? 'on' : ''}`} onClick={() => fire(m)} title={`${label}（${key === '␣' ? 'Space' : key}）`}>
+      <Icon name={m} size={18} />
       <span>{label}</span>
-      <span className="kbd">{key}</span>
     </button>
   )
   return (
@@ -826,9 +866,10 @@ export function MotionPad() {
           key={e.name}
           className={`padbtn ${activeExpr === e.name ? 'on' : ''}`}
           onClick={() => setExpression(activeExpr === e.name ? null : e.name)}
+          title={`${e.name}（${i + 1}）`}
         >
+          <Icon name="smile" size={18} />
           <span>{e.name}</span>
-          <span className="kbd">{i + 1}</span>
         </button>
       ))}
     </div>

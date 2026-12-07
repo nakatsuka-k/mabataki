@@ -12,6 +12,8 @@ export interface Settings {
   mirror: boolean
   globalHotkeys: boolean
   onboarded: boolean
+  idleMode?: 'mouse' | 'auto' | 'off'
+  lang?: '' | 'ja' | 'en'
 }
 
 export type KeyStatus = Record<'anthropic' | 'gemini' | 'openai', { set: boolean; hint: string }>

@@ -3,6 +3,9 @@ import { Player } from '../src/renderer/src/engine/player'
 import type { MotionName } from '../src/renderer/src/engine/animator'
 import type { MbModel } from '../src/renderer/src/engine/types'
 import { AutoActor } from '../src/renderer/src/engine/autoact'
+import { svgIcon } from '../src/renderer/src/icons'
+import { getLang, setLang, startI18n, type Lang } from '../src/renderer/src/i18n'
+import EN from './en.json'
 
 const $ = <T extends Element = HTMLElement>(s: string) => document.querySelector(s) as T | null
 const $$ = <T extends Element = HTMLElement>(s: string) => Array.from(document.querySelectorAll(s)) as T[]
@@ -230,11 +233,7 @@ async function downloads() {
   const mine = isWin ? 'win-x64-setup.exe' : isMac ? `mac-${macArch}.dmg` : null
   const note = $('[data-dl-note]')
   if (note)
-    note.textContent = isWin
-      ? 'お使いの Windows 用をダウンロードします。無料です。'
-      : isMac
-        ? `お使いの Mac（${macArch === 'arm64' ? 'Apple シリコン' : 'Intel'}）用をダウンロードします。無料です。`
-        : 'Mac と Windows で使えます（スマホでは動きません）。無料です。'
+    note.textContent = isWin ? 'Windows 用／無料' : isMac ? (macArch === 'arm64' ? 'Mac（Apple シリコン）用／無料' : 'Mac（Intel）用／無料') : 'Mac・Windows 用（スマホ非対応）／無料'
   $$<HTMLAnchorElement>('[data-asset]').forEach((a) => a.classList.toggle('me', a.dataset.asset === mine))
 
   try {
@@ -246,7 +245,7 @@ async function downloads() {
       const f = find(a.dataset.asset!)
       if (f) {
         a.href = f.browser_download_url
-        a.querySelector('.sub')!.textContent += `、${Math.round(f.size / 1e6)}MB`
+        a.querySelector('.sub')!.append(Object.assign(document.createElement('span'), { textContent: ` · ${Math.round(f.size / 1e6)}MB` }))
       }
     })
     const primary = $<HTMLAnchorElement>('[data-dl="primary"]')
@@ -264,13 +263,30 @@ function copyButtons() {
     b.addEventListener('click', async () => {
       try {
         await navigator.clipboard.writeText(b.dataset.copy!)
-        b.textContent = 'コピーしました'
-        setTimeout(() => (b.textContent = 'コピー'), 1600)
+        b.lastChild!.textContent = 'コピーしました'
+        setTimeout(() => (b.lastChild!.textContent = 'コピー'), 1600)
       } catch {}
     })
   )
 }
 
+// ---------- icons and language ----------
+function chrome() {
+  $$('[data-icon]').forEach((el) => el.insertAdjacentHTML('afterbegin', svgIcon(el.dataset.icon!, el.classList.contains('dl') ? 20 : 16)))
+  const saved = localStorage.getItem('lang') as Lang | null
+  startI18n(EN as Record<string, string>, saved ?? (navigator.language.toLowerCase().startsWith('ja') ? 'ja' : 'en'))
+  const btn = $('[data-lang-toggle]')
+  const label = () => btn && (btn.lastChild!.textContent = getLang() === 'ja' ? 'EN' : 'JA')
+  label()
+  btn?.addEventListener('click', () => {
+    const next: Lang = getLang() === 'ja' ? 'en' : 'ja'
+    setLang(next)
+    localStorage.setItem('lang', next)
+    label()
+  })
+}
+
+chrome()
 compare()
 downloads()
 copyButtons()

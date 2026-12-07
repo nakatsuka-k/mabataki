@@ -5,7 +5,7 @@ import { setCamera, setMic } from '../live'
 import { player, useApp, type Mode } from '../store'
 import { Icon, Logo, Seg, useDismiss } from '../ui'
 import CanvasView from './CanvasView'
-import { KeyChips, TopBar } from './Home'
+import { KeyChips, LangButton, TopBar } from './Home'
 import { LayerInspector, LayersPanel, LiveInspector, MotionInspector, MotionPad, setExpression } from './Panels'
 
 const QUICK: { label: string; run: () => void }[] = [
@@ -57,7 +57,7 @@ function Palette() {
       <div className="palette" ref={ref}>
         <input
           autoFocus
-          placeholder={canAI ? '動きの直し方を書いてください（例：髪をもっとふわっと、首ふりを控えめに）' : 'Claude か Gemini のキーを設定すると、言葉で調整できます'}
+          placeholder={canAI ? '例：髪をもっとふわっと、首ふりは控えめに' : 'Claude か Gemini のキーを設定すると、言葉で調整できます'}
           value={q}
           disabled={busy}
           onChange={(e) => setQ(e.target.value)}
@@ -105,7 +105,7 @@ function ExportMenu({ onClose }: { onClose: () => void }) {
           if (p) notify('書き出しました')
         }}
       >
-        Mabataki モデル <small>.mbtk</small>
+        <Icon name="box" size={14} /> Mabataki モデル <small>.mbtk</small>
       </button>
       <button
         onClick={async () => {
@@ -114,7 +114,7 @@ function ExportMenu({ onClose }: { onClose: () => void }) {
           if (p) notify('PSDを書き出しました')
         }}
       >
-        レイヤー分けPSD <small>Live2D / Photoshop</small>
+        <Icon name="layersStack" size={14} /> レイヤー分けPSD <small>Live2D / Photoshop</small>
       </button>
       <button
         onClick={async () => {
@@ -125,7 +125,7 @@ function ExportMenu({ onClose }: { onClose: () => void }) {
           await window.mb.dialog.save(`${model.name}.png`, new Uint8Array(await blob.arrayBuffer()), 'png')
         }}
       >
-        いまの姿をPNGで <small>透過</small>
+        <Icon name="image" size={14} /> いまの姿をPNGで <small>透過</small>
       </button>
     </div>
   )
@@ -232,9 +232,24 @@ export default function Studio() {
             value={mode}
             onChange={(v) => set({ mode: v })}
             options={[
-              ['layers', 'パーツ'],
-              ['motion', '動き'],
-              ['live', '配信']
+              [
+                'layers',
+                <>
+                  <Icon name="layers" size={14} /> パーツ
+                </>
+              ],
+              [
+                'motion',
+                <>
+                  <Icon name="motion" size={14} /> 動き
+                </>
+              ],
+              [
+                'live',
+                <>
+                  <Icon name="live" size={14} /> 配信
+                </>
+              ]
             ]}
           />
         </div>
@@ -249,6 +264,7 @@ export default function Studio() {
           </button>
           {exportOpen && <ExportMenu onClose={() => setExportOpen(false)} />}
         </div>
+        <LangButton />
         <button className="btn ghost icon nodrag" title="設定" onClick={() => set({ settingsOpen: true })}>
           <Icon name="gear" />
         </button>

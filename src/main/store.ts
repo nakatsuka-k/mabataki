@@ -21,6 +21,8 @@ export interface Settings {
   onboarded: boolean
   /** without a camera: 'mouse' = look at the desktop cursor, 'auto' = act on its own (おまかせ), 'off' = still */
   idleMode: 'mouse' | 'auto' | 'off'
+  /** UI language; '' = follow the system */
+  lang: '' | 'ja' | 'en'
 }
 
 export const defaultSettings: Settings = {
@@ -38,7 +40,8 @@ export const defaultSettings: Settings = {
   mirror: true,
   globalHotkeys: true,
   onboarded: false,
-  idleMode: 'mouse'
+  idleMode: 'mouse',
+  lang: ''
 }
 
 export const dataDir = () => {
