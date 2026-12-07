@@ -107,6 +107,35 @@ export class Player {
     this.onFrame?.(pose, dt)
   }
 
+  /** Zooms keeping the model point under (px, py) in place (the canvas centre when omitted). */
+  zoomAt(userZoom: number, px?: number, py?: number) {
+    const c = this.renderer.canvas
+    if (!this.model) return
+    const x = px ?? c.clientWidth / 2
+    const y = py ?? c.clientHeight / 2
+    this.fitView()
+    const m = this.toModel(x, y)
+    this.userZoom = userZoom
+    this.fitView()
+    const s = this.toScreen(m.x, m.y)
+    this.userPan.x += x - s.x
+    this.userPan.y += y - s.y
+    this.fitView()
+  }
+
+  /** Close-up of the face, for checking eyes, mouth and expressions. */
+  focusFace(userZoom = 2.6) {
+    const c = this.renderer.canvas
+    if (!this.model) return
+    this.userZoom = userZoom
+    this.fitView()
+    const f = this.model.rig.faceCenter
+    const s = this.toScreen(f.x, f.y)
+    this.userPan.x += c.clientWidth / 2 - s.x
+    this.userPan.y += c.clientHeight * 0.45 - s.y
+    this.fitView()
+  }
+
   /** Converts a canvas-relative CSS point into model coordinates. */
   toModel(px: number, py: number) {
     const c = this.renderer.canvas

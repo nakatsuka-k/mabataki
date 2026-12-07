@@ -198,8 +198,9 @@ function labelsFromAnalysis(img: Img, a: Analysis | undefined, alphaKnown: boole
   const { w, h } = img
   const n = w * h
   const lab = new Uint8Array(n).fill(L.body)
-  // background: flood fill from the border by colour similarity
-  if (!alphaKnown) {
+  // background: flood fill from the border by colour similarity — only on a plain backdrop: on scenery it would
+  // bite random holes out of the picture, so a scene stays whole (a card that moves as one)
+  if (!alphaKnown && plainBorder(img)) {
     const ref = [0, 0, 0]
     let k = 0
     for (let x = 0; x < w; x += 4) {

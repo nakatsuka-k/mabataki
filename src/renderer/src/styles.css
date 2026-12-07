@@ -448,3 +448,22 @@ h1, h2 { text-wrap: balance; }
 .feature span { font-size: 11px; color: var(--fg-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sample-card .art { background: #fff; }
 .sample-card img { margin-top: 0; }
+
+/* ---------- create ---------- */
+.create-stage img.main { position: absolute; inset: 6% 7%; width: 86%; height: 88%; max-width: none; max-height: none; object-fit: contain; }
+.note.warn { display: grid; gap: 6px; justify-items: start; border-color: rgba(183, 128, 15, 0.35); background: #fff8e8; color: #6b4a06; }
+.note.warn b { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: #5a3d00; }
+.note.warn.strong { border-color: rgba(217, 67, 90, 0.35); background: #fff1f2; color: #7a2030; }
+.note.warn.strong b { color: #6b1424; }
+.note.warn .btn { margin-top: 4px; height: 28px; }
+.note.cost { display: inline-flex; align-items: center; gap: 6px; }
+.runbar { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 10px; }
+.runbar .track { height: 4px; border-radius: 2px; background: var(--ink-4); overflow: hidden; }
+.runbar .track b { display: block; height: 100%; background: var(--accent); transition: width 0.6s var(--ease); }
+.runbar span { font-size: 11px; color: var(--fg-3); }
+.menu.export { min-width: 250px; }
+.menu.export button { justify-content: flex-start; gap: 10px; height: auto; padding: 8px 10px; }
+.menu.export button > svg { color: var(--fg-2); flex: none; }
+.mi { display: grid; gap: 1px; min-width: 0; }
+.mi b { font-size: 12.5px; font-weight: 600; color: var(--fg-0); white-space: nowrap; }
+.mi small { white-space: nowrap; }

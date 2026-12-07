@@ -348,5 +348,17 @@
  "OBS にそのまま": "Straight into OBS",
  "背景透過のURL": "Transparent browser source",
  "PSD 書き出し": "PSD export",
- "Live2D の下ごしらえに": "A head start for Live2D"
+ "Live2D の下ごしらえに": "A head start for Live2D",
+ "背景のある絵です": "This picture has a background",
+ "画像AIのキーがありません": "No image AI key",
+ "キー無しでは人物を切り抜けず、背景ごと1枚で動きます。": "Without a key the character can’t be cut out; it moves together with the background.",
+ "色と形だけで分けるので、髪の縁が粗くなります。": "Parts are split by colour and shape only, so hair edges get rough.",
+ "Gemini キーを設定": "Set Gemini key",
+ "AIは使いません・無料": "No AI used · free",
+ "このまま作る（背景ごと）": "Create anyway (with background)",
+ "AIが描いたパーツが無いモデルです。画像AIのキーを設定して作り直すと、パーツごとに描き直せます": "This model has no AI-drawn parts. Set an image AI key and create it again to redraw parts one by one.",
+ "いまの姿を PNG で": "Export current look as PNG",
+ "顔に寄る（F）": "Close-up on face (F)",
+ "顔に寄る / 全体": "Face close-up / whole",
+ "元に戻す / やり直す": "Undo / redo"
 }

@@ -89,7 +89,7 @@ function GeneratedParts() {
             <Icon name="layersStack" size={14} /> AIが描いたパーツ
           </span>
         </h3>
-        <p className="muted small">v0.11 より前のモデルのため、描き直しは使えません</p>
+        <p className="muted small">AIが描いたパーツが無いモデルです。画像AIのキーを設定して作り直すと、パーツごとに描き直せます</p>
       </div>
     )
   if (!thumbs) return null
@@ -868,6 +868,8 @@ export function LiveInspector() {
               ['首かしげ', 'T'],
               ['ふりふり', 'W'],
               ['表情 1〜9 / 戻す', '1-9 / 0'],
+              ['顔に寄る / 全体', 'F'],
+              ['元に戻す / やり直す', '⌘Z / ⇧⌘Z'],
               ['アシスタント', '⌘K']
             ].map(([a, b]) => (
               <tr key={a}>

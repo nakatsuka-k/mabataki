@@ -70,20 +70,40 @@ export default function CanvasView() {
       if (!p) return
       if (e.ctrlKey || e.metaKey || Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
         const f = Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0015))
-        p.userZoom = Math.min(8, Math.max(0.2, p.userZoom * f))
+        const r = el.getBoundingClientRect()
+        p.zoomAt(Math.min(8, Math.max(0.2, p.userZoom * f)), e.clientX - r.left, e.clientY - r.top)
         setZoomPct(Math.round(p.userZoom * 100))
       } else {
         p.userPan.x -= e.deltaX
       }
     }
     el.addEventListener('wheel', onWheel, { passive: false })
-    return () => el.removeEventListener('wheel', onWheel)
+    // F: close-up of the face, again: back to the whole figure
+    const onKey = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement).tagName
+      if (e.key.toLowerCase() !== 'f' || e.metaKey || e.ctrlKey || e.altKey || tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return
+      const p = player.current
+      if (!p) return
+      if (p.userZoom > 1.8) {
+        p.userZoom = 1
+        p.userPan = { x: 0, y: 0 }
+      } else p.focusFace()
+      setZoomPct(Math.round(p.userZoom * 100))
+    }
+    window.addEventListener('keydown', onKey)
+    return () => {
+      el.removeEventListener('wheel', onWheel)
+      window.removeEventListener('keydown', onKey)
+    }
   }, [])
 
   const zoomBy = (f: number) => {
     const p = player.current
     if (!p) return
-    p.userZoom = f === 0 ? 1 : Math.min(8, Math.max(0.2, p.userZoom * f))
+    if (f === 0) {
+      p.userZoom = 1
+      p.userPan = { x: 0, y: 0 }
+    } else p.zoomAt(Math.min(8, Math.max(0.2, p.userZoom * f)))
     setZoomPct(Math.round(p.userZoom * 100))
   }
 
@@ -212,6 +232,16 @@ export default function CanvasView() {
           </button>
           <button className="btn ghost icon" title="拡大" onClick={() => zoomBy(1.25)}>
             <Icon name="zoomIn" />
+          </button>
+          <button
+            className="btn ghost icon"
+            title="顔に寄る（F）"
+            onClick={() => {
+              player.current?.focusFace()
+              setZoomPct(Math.round((player.current?.userZoom ?? 1) * 100))
+            }}
+          >
+            <Icon name="face" />
           </button>
         </div>
         <div className="glass" style={{ gap: 4, padding: '4px 5px' }}>

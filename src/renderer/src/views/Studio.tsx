@@ -96,7 +96,7 @@ function ExportMenu({ onClose }: { onClose: () => void }) {
   const { model, modelId, notify } = useApp()
   if (!model || !modelId) return null
   return (
-    <div className="menu" ref={ref} style={{ right: 0, top: 36 }}>
+    <div className="menu export" ref={ref} style={{ right: 0, top: 36 }}>
       <button
         onClick={async () => {
           onClose()
@@ -105,7 +105,11 @@ function ExportMenu({ onClose }: { onClose: () => void }) {
           if (p) notify('書き出しました')
         }}
       >
-        <Icon name="box" size={14} /> Mabataki モデル <small>.mbtk</small>
+        <Icon name="box" size={16} />
+        <span className="mi">
+          <b>Mabataki モデル</b>
+          <small>.mbtk</small>
+        </span>
       </button>
       <button
         onClick={async () => {
@@ -114,7 +118,11 @@ function ExportMenu({ onClose }: { onClose: () => void }) {
           if (p) notify('PSDを書き出しました')
         }}
       >
-        <Icon name="layersStack" size={14} /> レイヤー分けPSD <small>Live2D / Photoshop</small>
+        <Icon name="layersStack" size={16} />
+        <span className="mi">
+          <b>レイヤー分けPSD</b>
+          <small>Live2D / Photoshop</small>
+        </span>
       </button>
       <button
         onClick={async () => {
@@ -125,7 +133,11 @@ function ExportMenu({ onClose }: { onClose: () => void }) {
           await window.mb.dialog.save(`${model.name}.png`, new Uint8Array(await blob.arrayBuffer()), 'png')
         }}
       >
-        <Icon name="image" size={14} /> いまの姿をPNGで <small>透過</small>
+        <Icon name="image" size={16} />
+        <span className="mi">
+          <b>いまの姿を PNG で</b>
+          <small>透過</small>
+        </span>
       </button>
     </div>
   )
