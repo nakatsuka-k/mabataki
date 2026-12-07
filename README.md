@@ -7,7 +7,7 @@
 
 - 一枚絵 → 自動レイヤー分け（体・後ろ髪・顔・目・目閉じ・口・口開き・前髪・表情）
 - 首振り・まばたき・口パク・髪の揺れ・ジャンプ（ぴょんぴょん）・うなずき・首かしげ
-- Webカメラで顔トラッキング（MediaPipe、映像は端末の外に出ません）、マイクで口パク
+- Webカメラで顔トラッキング（MediaPipe、映像は端末の外に出ません）、マイクで口パク（声の母音「あいうえお」で口の形も変わります）
 - OBS のブラウザソースにそのまま出せるローカル配信（背景透過）、デスクトップ透過ウィンドウ
 - レイヤー分けPSD書き出し（Live2D / Photoshop で続きの作業ができます）
 
@@ -52,9 +52,10 @@ npm run site:dev     # landing page (site/), deployed to Cloudflare Pages
 Releases: push a `v*` tag; GitHub Actions builds the macOS dmg/zip (arm64 + x64) and the Windows installer and
 attaches them to the release. Builds are not code-signed yet, so macOS asks for right-click → Open on first launch.
 
-Prior art we learned from: [pymatting](https://github.com/pymatting/pymatting) (foreground estimation),
+Prior art we learned from: [Keshin2D Unlimited](https://github.com/sa2kiryo/Keshin2D-Unlimited) (vowel lip sync, face and motion quality rules),
+[pymatting](https://github.com/pymatting/pymatting) (foreground estimation),
 [See-through](https://github.com/shitagaki-lab/see-through) (anime layer decomposition),
 [Inochi Creator](https://github.com/Inochi2D/inochi-creator) (auto meshing),
 [anime-segmentation](https://github.com/SkyTNT/anime-segmentation).
 
-MIT License
+MIT License — see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for ported code.

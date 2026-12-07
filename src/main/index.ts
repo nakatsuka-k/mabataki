@@ -68,9 +68,14 @@ async function runShots(win: BrowserWindow, dir: string) {
     await wait(1500)
     await snap('01-home')
     for (const step of (process.env.MABATAKI_SHOT_STEPS ?? '').split('|').filter(Boolean)) {
-      const [kind, arg, name] = step.split(':')
+      // kind:arg:name — arg may itself contain ':' (JS), so split on the first and last ':'
+      const a = step.indexOf(':')
+      const b = step.lastIndexOf(':')
+      const kind = step.slice(0, a)
+      const arg = b > a ? step.slice(a + 1, b) : step.slice(a + 1)
+      const name = b > a ? step.slice(b + 1) : ''
       if (kind === 'click') await click(arg)
-      else if (kind === 'js') await js(arg)
+      else if (kind === 'js') await js(`${arg};0`)
       await wait(1800)
       if (name) await snap(name)
     }

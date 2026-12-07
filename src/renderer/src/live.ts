@@ -68,6 +68,8 @@ export function feedInput(dt: number) {
     inp.eyeR = f.eyeR
     inp.bodyX = f.bodyX * 0.6
     inp.mouth = Math.max(f.mouth, live.micMouth ? v.mouth : 0)
+    // camera: smile widens, otherwise the voice decides the shape
+    inp.mouthWide = live.micMouth && v.mouth > f.mouth ? v.wide : Math.min(1, f.smile * 1.2)
     p.animator.trackedEyes = true
     p.animator.trackedHead = true
   } else {
@@ -78,6 +80,7 @@ export function feedInput(dt: number) {
     inp.eyeL = 1
     inp.eyeR = 1
     inp.mouth = live.micMouth ? v.mouth : 0
+    inp.mouthWide = live.micMouth ? v.wide : 0
     p.animator.trackedEyes = false
     p.animator.trackedHead = false
   }
@@ -96,7 +99,7 @@ export function broadcast(pose: Pose) {
   window.mb.live.pose(
     JSON.stringify({
       type: 'pose',
-      p: [r(pose.yaw), r(pose.pitch), r(pose.roll), r(pose.eyeL), r(pose.eyeR), r(pose.mouth), r(pose.bodyRoll), r(pose.bodyX), r(pose.breath), r(pose.lift), r(pose.squash)],
+      p: [r(pose.yaw), r(pose.pitch), r(pose.roll), r(pose.eyeL), r(pose.eyeR), r(pose.mouth), r(pose.bodyRoll), r(pose.bodyX), r(pose.breath), r(pose.lift), r(pose.squash), r(pose.mouthWide)],
       e: pose.expressions,
       h: hair
     })

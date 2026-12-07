@@ -9,6 +9,7 @@ import { Icon, Slider, Toggle } from '../ui'
 const ROLE_LABEL: Record<LayerRole, string> = {
   body: '体',
   hairBack: '後ろ髪',
+  hairAcc: '髪飾り',
   face: '顔',
   eye: '目',
   eyeClosed: '目閉じ',
@@ -381,6 +382,7 @@ export function LiveInspector() {
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([])
   const [gate, setGate] = useState(live.voice.gate)
   const [micMouth, setMicMouth] = useState(live.micMouth)
+  const [vowels, setVowels] = useState(live.voice.vowelShapes)
   const [sens, setSens] = useState(1)
   const videoBox = useRef<HTMLDivElement>(null)
 
@@ -543,6 +545,16 @@ export function LiveInspector() {
               onChange={(v) => {
                 setMicMouth(v)
                 live.micMouth = v
+              }}
+            />
+          </div>
+          <div className="row between">
+            <span style={{ fontSize: 12 }} title="声の母音を聞き分けて、い・えは横に、う・おはすぼめて、口の形を変えます">あいうえおで口の形を変える</span>
+            <Toggle
+              on={vowels}
+              onChange={(v) => {
+                setVowels(v)
+                live.voice.vowelShapes = v
               }}
             />
           </div>

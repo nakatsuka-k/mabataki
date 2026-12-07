@@ -15,7 +15,7 @@ def load(l):
     a = np.frombuffer(open(f"{out}/{l['id']}.rgba", 'rb').read(), np.uint8).reshape(l['ih'], l['iw'], 4).astype(np.float32) / 255
     return a
 
-SHOW = {'body', 'hairBack', 'face', 'eye', 'mouth', 'hairFront'}
+SHOW = {'body', 'hairBack', 'hairAcc', 'face', 'eye', 'mouth', 'hairFront'}
 
 def composite(bg, offsets=None):
     """Premultiplied 'over' compositing, layer order as stored (= draw order)."""
@@ -72,7 +72,7 @@ contour = int(rim.sum())
 softness = float(band.sum() / max(1, contour))
 
 # seam test: shift head parts like a yaw turn and count see-through holes inside the silhouette
-offs = {'hairFront': (9, 0), 'face': (5, 0), 'eye': (7, 0), 'mouth': (6, 0), 'hairBack': (-3, 0)}
+offs = {'hairFront': (9, 0), 'face': (5, 0), 'eye': (7, 0), 'mouth': (6, 0), 'hairBack': (-3, 0), 'hairAcc': (-3, 0)}
 comp_s, As, _ = composite((255, 0, 255), offs)
 import importlib.util as _u, os as _o; _s=_u.spec_from_file_location("dt", _o.path.join(_o.path.dirname(_o.path.abspath(__file__)), "scipy_free_dt.py")); _m=_u.module_from_spec(_s); _s.loader.exec_module(_m); interior=_m.interior
 rest_inside = interior(A > 0.5, 12)

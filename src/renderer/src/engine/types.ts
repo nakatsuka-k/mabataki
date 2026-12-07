@@ -7,6 +7,7 @@ export type Rect = { x: number; y: number; w: number; h: number }
 export type LayerRole =
   | 'body' // torso, clothes, arms, neck
   | 'hairBack' // all hair except bangs; sits in front of body, behind face
+  | 'hairAcc' // ribbons / clips fastened to the back hair; drawn over it and swings with it
   | 'face' // face skin, ears, brows, nose, head accessories
   | 'eye' // open eye (one per side)
   | 'eyeClosed' // closed eye texture for the same side
@@ -94,6 +95,8 @@ export interface InputParams {
   eyeL: number // 0 closed .. 1 open
   eyeR: number
   mouth: number // 0..1
+  /** -1 rounded (う・お) .. 1 wide (い・え) */
+  mouthWide: number
   bodyX: number // -1..1 lean
   /** 0..1 voice/mic level, used for voice hop. */
   voice: number
@@ -106,6 +109,7 @@ export const defaultInput = (): InputParams => ({
   eyeL: 1,
   eyeR: 1,
   mouth: 0,
+  mouthWide: 0,
   bodyX: 0,
   voice: 0
 })

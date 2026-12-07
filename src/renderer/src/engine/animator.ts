@@ -9,6 +9,7 @@ export interface Pose {
   eyeL: number
   eyeR: number
   mouth: number
+  mouthWide: number
   bodyRoll: number // radians
   bodyX: number // px
   breath: number // -1..1
@@ -73,7 +74,7 @@ export class Animator {
   private prevRoot = new Map<string, Vec2[]>()
   private voiceWasQuiet = true
   private quietTime = 0
-  private smoothed = { yaw: 0, pitch: 0, roll: 0, mouth: 0, eyeL: 1, eyeR: 1, bodyX: 0 }
+  private smoothed = { yaw: 0, pitch: 0, roll: 0, mouth: 0, mouthWide: 0, eyeL: 1, eyeR: 1, bodyX: 0 }
 
   constructor(model: MbModel, input: InputParams) {
     this.model = model
@@ -141,6 +142,7 @@ export class Animator {
     s.roll += (inp.roll - s.roll) * k
     s.bodyX += (inp.bodyX - s.bodyX) * k
     s.mouth += (inp.mouth - s.mouth) * (1 - Math.exp(-dt * 30))
+    s.mouthWide += ((inp.mouthWide ?? 0) - s.mouthWide) * (1 - Math.exp(-dt * 18))
     s.eyeL += (inp.eyeL - s.eyeL) * (1 - Math.exp(-dt * 40))
     s.eyeR += (inp.eyeR - s.eyeR) * (1 - Math.exp(-dt * 40))
 
@@ -279,6 +281,7 @@ export class Animator {
       eyeL: clamp(eyeL, 0, 1),
       eyeR: clamp(eyeR, 0, 1),
       mouth: clamp(s.mouth, 0, 1),
+      mouthWide: clamp(s.mouthWide, -1, 1),
       bodyRoll: (clamp(bodyRollN, -2, 2) * 2.2 * rig.body.sway * Math.PI) / 180,
       bodyX,
       breath: breath * rig.breath.amount,
@@ -310,14 +313,18 @@ export class Animator {
         // Root velocity drives the springs in the opposite direction (inertia).
         const rv = { x: (root.x - prev.x) / Math.max(dt, 1e-4), y: (root.y - prev.y) / Math.max(dt, 1e-4) }
         prevs[ci] = root
-        const stiff = (0.25 + 1.5 * l.physics!.stiffness * rig.hair.stiffness * 2) * 60
-        const damp = 3 + 14 * l.physics!.damping * rig.hair.damping * 2
+        // longer hair is heavier: lower natural frequency
+        const heavy = Math.sqrt(clamp(H * 0.25 / Math.max(20, c.length), 0.35, 1.6))
+        const stiff = (0.25 + 1.5 * l.physics!.stiffness * rig.hair.stiffness * 2) * 60 * heavy
+        // damping ratio 0.3..0.8 (default ~0.55; measured on the coupled 3-node chain): one visible overshoot (~15%) after a jump, then it settles in under a second, like something with weight
+        const zeta = 0.3 + 0.5 * clamp(l.physics!.damping * rig.hair.damping * 2, 0, 1)
         const amt = l.physics!.amount * rig.hair.amount
         const limit = c.length * 0.22
         const out3: Vec2[] = []
         for (let i = 0; i < 3; i++) {
           const f = (i + 1) / 3
           const k = stiff * (1.3 - f * 0.75)
+          const damp = 2 * zeta * Math.sqrt(k)
           const p = sp.p[i]
           const v = sp.v[i]
           const wind =

@@ -10,13 +10,27 @@ export const IMAGE_PROMPTS: Record<string, string> = {
     'eye whites and irises = cyan #00FFFF; eyebrows = red #FF0000; mouth and lips = orange #FF8000; ' +
     'things worn on the head (ribbons, hairpins, hats, earrings, animal ears, horns) = purple #8000FF; ' +
     'clothing and body accessories = yellow #FFFF00; arms, hands and legs skin = white #FFFFFF.',
-  eyesClosed: `Edit this exact image: make the character gently close both eyes (relaxed closed eyelids with curved lash lines). ${KEEP}`,
-  mouthOpen: `Edit this exact image: make the character open the mouth wide as if saying "ah", showing the inside of the mouth. Keep the eyes exactly as they are. ${KEEP}`,
-  mouthHalf: `Edit this exact image: make the character open the mouth slightly, a small relaxed opening as if starting to speak. Keep the eyes exactly as they are. ${KEEP}`
+  // Face edits describe what moves and how far, never emotion words: emotion prompts come back exaggerated and
+  // cartoon-like. Mouth rules (no teeth, never wider than the closed mouth, rounded upper lip, opens downward)
+  // follow the face standards published with Keshin2D Unlimited (MIT), which match what reads well when animated.
+  eyesClosed:
+    'Edit this exact image: close both eyes. The upper eyelids come down to meet the lower lash line, leaving one soft curved lash line per eye ' +
+    'at the height of the lower half of the open eye, with the same lash thickness, colour and eye width as now. ' +
+    `Keep the eyebrows, mouth and everything else exactly the same. ${KEEP}`,
+  mouthOpen:
+    'Edit this exact image: open the mouth as when saying "ah". The mouth stays the same width as the closed mouth or narrower and keeps its position; ' +
+    'the upper lip is a soft rounded arch, the jaw opens downward, the inside of the mouth is a light pink with a little tongue at the bottom. ' +
+    `No teeth, no sharp mouth corners, no wide cartoon grin. Keep the eyes exactly as they are. ${KEEP}`,
+  mouthHalf:
+    'Edit this exact image: open the mouth slightly, about one third of a full "ah". Same width as the closed mouth, same position, ' +
+    `rounded upper lip, light pink inside, no teeth. Keep the eyes exactly as they are. ${KEEP}`
 }
 
 export function expressionPrompt(expr: string) {
-  return `Edit this exact image: change ONLY the facial expression (eyes, eyebrows, mouth, blush) to: ${expr}. ${KEEP}`
+  return (
+    `Edit this exact image: change ONLY these parts of the face: ${expr}. Keep the eye shape, eye size and the mouth position recognisably the same ` +
+    `as now (subtle, natural changes, not exaggerated or cartoon-like). No teeth. ${KEEP}`
+  )
 }
 
 const ANALYSIS_PROMPT = `You are helping rig a 2D VTuber model from a single character illustration.

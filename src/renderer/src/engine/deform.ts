@@ -64,12 +64,12 @@ export function layerAlpha(layer: MbLayer, pose: Pose, model: MbModel): number {
     case 'eye': {
       const o = layer.side === 'L' ? pose.eyeL : pose.eyeR
       const hasClosed = model.layers.some((l) => l.role === 'eyeClosed' && l.side === layer.side)
-      a *= hasClosed ? smooth(0.08, 0.5, o) : 1
+      a *= hasClosed ? smooth(0.2, 0.32, o) : 1
       break
     }
     case 'eyeClosed': {
       const o = layer.side === 'L' ? pose.eyeL : pose.eyeR
-      a *= 1 - smooth(0.35, 0.8, o)
+      a *= 1 - smooth(0.24, 0.36, o)
       break
     }
     case 'mouthHalf': {
@@ -163,6 +163,25 @@ export function transformPoint(
   return { x, y }
 }
 
+/**
+ * Back hair wraps around the head on a turn: the side turning away tucks in behind the head and the near side
+ * opens up a little, instead of both sides staying as wide as in the front view.
+ */
+function wrapBackHair(model: MbModel, p: Vec2, rx: number, ry: number, pose: Pose) {
+  const rig = model.rig
+  const C = rig.faceCenter
+  const R = rig.faceRadius
+  if (!pose.yaw) return
+  const u = clamp((rx - C.x) / R.x, -1.6, 1.6)
+  const s = Math.sign(pose.yaw)
+  const away = u * s > 0
+  // strongest around the head, fading out over one face height below the chin
+  const chin = rig.eyeLine + R.y / 1.1
+  const fall = 1 - smooth(chin, chin + R.y * 1.6, ry)
+  const k = Math.abs(pose.yaw) * rig.head.parallax * R.x * Math.min(1.3, Math.abs(u)) * fall
+  p.x += away ? -s * k * 0.17 : -s * k * 0.05
+}
+
 export function deformLayer(model: MbModel, layer: MbLayer, mesh: Mesh, pose: Pose) {
   const { rest, out } = mesh
   const r = layer.rect
@@ -171,16 +190,31 @@ export function deformLayer(model: MbModel, layer: MbLayer, mesh: Mesh, pose: Po
   // local swaps
   let localPivotY = 0
   let localScaleY = 1
+  let localPivotX = 0
+  let localScaleX = 1
   if (layer.role === 'eye' || layer.role === 'eyeClosed') {
     const o = layer.side === 'L' ? pose.eyeL : pose.eyeR
     localPivotY = r.y + r.h * 0.62
-    if (layer.role === 'eye') localScaleY = lerp(0.1, 1, smooth(0, 1, o))
+    // the open eye squashes toward the lower lid; it is swapped for the closed eye only in a short window
+    if (layer.role === 'eye') localScaleY = lerp(0.18, 1, smooth(0.12, 1, o))
+    // the closed lash line rides a little high while the lid is still coming down
+    else localScaleY = lerp(1, 1.25, smooth(0, 0.3, o))
   } else if (layer.role === 'mouthOpen') {
     localPivotY = r.y + r.h * 0.3
     localScaleY = lerp(0.55, 1, smooth(0.0, 0.85, pose.mouth))
   } else if (layer.role === 'mouthHalf') {
     localPivotY = r.y + r.h * 0.3
     localScaleY = lerp(0.7, 1, smooth(0.0, 0.4, pose.mouth))
+  }
+  const isMouth = layer.role === 'mouth' || layer.role === 'mouthOpen' || layer.role === 'mouthHalf'
+  if (isMouth) {
+    // vowels: い・え pull the corners out, う・お round it; looking down makes the mouth read smaller
+    const wide = pose.mouthWide ?? 0
+    const down = Math.max(0, pose.pitch)
+    localPivotX = r.x + r.w / 2
+    localScaleX = (1 + wide * (wide > 0 ? 0.16 : 0.22)) * (1 - 0.1 * down)
+    if (!localPivotY) localPivotY = r.y + r.h * 0.4
+    localScaleY *= (1 - 0.08 * down) * (1 - Math.max(0, wide) * 0.12)
   }
 
   const hair = layer.physics ? pose.hair[layer.id] : undefined
@@ -190,7 +224,9 @@ export function deformLayer(model: MbModel, layer: MbLayer, mesh: Mesh, pose: Po
     const rx = rest[i * 2]
     let ry = rest[i * 2 + 1]
     if (localScaleY !== 1) ry = localPivotY + (ry - localPivotY) * localScaleY
-    const p = transformPoint(model, layer.group, layer.depth, rx, ry, pose)
+    const lx = localScaleX !== 1 ? localPivotX + (rx - localPivotX) * localScaleX : rx
+    const p = transformPoint(model, layer.group, layer.depth, lx, ry, pose)
+    if (layer.role === 'hairBack' || layer.role === 'hairAcc') wrapBackHair(model, p, rx, ry, pose)
 
     if (hair && chains) {
       let wsum = 0

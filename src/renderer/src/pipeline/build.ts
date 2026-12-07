@@ -788,6 +788,34 @@ export async function buildModel(input: BuildInput, progress: Progress = () => {
     else if (v === L.face || v === L.eye || v === L.mouth || v === L.brow || v === L.headAcc) tier[i] = T.face
     else tier[i] = T.body
   }
+  // accessories ride on what they are fastened to: a ribbon tied into the back hair or a twin tail moves with the
+  // hair (and its physics), one sitting on the face/bangs moves with the face
+  {
+    const acc = maskOf(lab, L.headAcc)
+    const cc = components(acc, w, h)
+    const toBack = new Float64Array(cc.comps.length + 1)
+    const toFace = new Float64Array(cc.comps.length + 1)
+    const ring = sub(dilate(acc, w, h, 3), acc)
+    const near = new Int32Array(n)
+    // nearest accessory component for ring pixels
+    for (let i = 0; i < n; i++) if (cc.labels[i]) near[i] = cc.labels[i]
+    for (let k = 0; k < 3; k++)
+      for (let y = 1; y < h - 1; y++)
+        for (let x = 1; x < w - 1; x++) {
+          const i = y * w + x
+          if (near[i] || !ring[i]) continue
+          near[i] = near[i - 1] || near[i + 1] || near[i - w] || near[i + w]
+        }
+    for (let i = 0; i < n; i++) {
+      if (!ring[i] || !near[i]) continue
+      if (tier[i] === T.hairBack) toBack[near[i]]++
+      else if (tier[i] === T.face || tier[i] === T.hairFront) toFace[near[i]]++
+    }
+    for (let i = 0; i < n; i++) {
+      const c = cc.labels[i]
+      if (c && toBack[c] > toFace[c] * 1.5) tier[i] = T.hairBack
+    }
+  }
   giveLinesUp(O, tier, w, h, Math.max(40, lineThr))
   const tierMask = (t: number) => {
     const m = new Uint8Array(n)
@@ -831,11 +859,20 @@ export async function buildModel(input: BuildInput, progress: Progress = () => {
   // ---------- 7. back hair: hair continues behind the head so turning never opens a hole ----------
   const hairHull = fillHoles(close(or(or(hair, faceAll), maskOf(lab, L.headAcc)), w, h, 6), w, h)
   const behindHead = and(and(dilate(headE, w, h, Math.round(lowerH * 0.12)), hairHull), rectMask(w, h, 0, 0, w - 1, chinY + lowerH * 0.15))
-  const accOnHair = and(maskOf(lab, L.headAcc), hairHull)
+  // only the part of an accessory that lies over hair gets hair painted behind it; the part sticking out into the
+  // background stays empty, or a hair-coloured copy of its silhouette shows when the head turns
+  // (a ribbon tail lying across a strand is bridged by the closing; wings sticking out past the hair are not)
+  const hairOnlyHull = fillHoles(close(or(hair, faceAll), w, h, Math.max(8, Math.round(faceW * 0.07))), w, h)
+  const accOnHair = and(maskOf(lab, L.headAcc), hairOnlyHull)
   const backFill = or(or(sub(and(behindHead, or(faceT, frontT)), backT), accOnHair), ring(backT, T.hairBack))
+  // (accOnHair also covers accessories now in the back tier: their pixels go to the 髪飾り layer, hair goes here)
   const backImg = cloneImg(C)
   {
-    const known = erode(backT, w, h, 1)
+    // extrapolate from the hair's colour, not its lineart: a fill seeded by outlines reads as a dark ghost of
+    // whatever covered it (a ribbon's silhouette showing up behind the ribbon on a head turn)
+    const er = erode(backT, w, h, 1)
+    const known = new Uint8Array(n)
+    for (let i = 0; i < n; i++) if (er[i] && lumaAt(O, i) >= lineThr + 15) known[i] = 1
     if (count(known) > 50) pushPull(backImg, known, backFill)
     for (let i = 0; i < n; i++) if (backFill[i]) backImg.data[i * 4 + 3] = 255
   }
@@ -947,6 +984,13 @@ export async function buildModel(input: BuildInput, progress: Progress = () => {
       amount: 1
     }
   })
+
+  // accessories fastened to the back hair: own layer over it, same swing (the hair under them is painted in)
+  const accBack = and(backT, maskOf(lab, L.headAcc))
+  if (count(accBack) > n * 0.0002) {
+    const hb = layers.find((l) => l.meta.role === 'hairBack')?.meta
+    push('髪飾り', 'hairAcc', 'head', C, tierAlpha(accBack), -0.3, hb?.physics ? { physics: structuredClone(hb.physics) } : {})
+  }
 
   push('顔', 'face', 'head', faceImg, tierAlpha(faceLayerMask), 0)
 
