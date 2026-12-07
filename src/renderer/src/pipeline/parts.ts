@@ -342,7 +342,7 @@ function composite(w: number, h: number, layers: BuiltLayer[]): Img {
     if (l.meta.role !== 'eyeMask') continue
     const { x: rx, y: ry } = l.meta.rect
     for (let y = 0; y < l.img.h; y++)
-      for (let x = 0; x < l.img.w; x++) if (l.img.data[(y * l.img.w + x) * 4 + 3] > 127 && x + rx < w && y + ry < h) white[(y + ry) * w + x + rx] = 1
+      for (let x = 0; x < l.img.w; x++) if (x + rx < w && y + ry < h) white[(y + ry) * w + x + rx] = Math.max(white[(y + ry) * w + x + rx], l.img.data[(y * l.img.w + x) * 4 + 3])
   }
   for (const l of layers) {
     if (l.meta.role !== 'body' && l.meta.role !== 'hairBack' && l.meta.role !== 'hairFront' && l.meta.role !== 'face' && l.meta.role !== 'eye' && l.meta.role !== 'iris' && l.meta.role !== 'mouth' && l.meta.role !== 'hairAcc') continue
@@ -354,7 +354,7 @@ function composite(w: number, h: number, layers: BuiltLayer[]): Img {
         const Y = y + ry
         if (X < 0 || Y < 0 || X >= w || Y >= h) continue
         const si = (y * s.w + x) * 4
-        const a = l.meta.role === 'iris' && !white[Y * w + X] ? 0 : s.data[si + 3] / 255
+        const a = (s.data[si + 3] / 255) * (l.meta.role === 'iris' ? white[Y * w + X] / 255 : 1)
         if (!a) continue
         const di = (Y * w + X) * 4
         const da = o[di + 3] / 255

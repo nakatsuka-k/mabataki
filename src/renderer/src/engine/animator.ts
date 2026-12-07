@@ -162,10 +162,11 @@ export class Animator {
       d.next -= dt
       if (d.next <= 0) {
         // mostly back near the centre, sometimes a glance to the side; leads the head's idle turn a little
-        const glance = Math.random() < 0.3
-        d.x = glance ? (Math.random() < 0.5 ? -1 : 1) * (0.5 + Math.random() * 0.4) : (Math.random() - 0.5) * 0.35
-        d.y = glance ? (Math.random() - 0.5) * 0.5 : (Math.random() - 0.5) * 0.2
-        d.next = glance ? 0.5 + Math.random() * 0.9 : 0.8 + Math.random() * 2.4
+        // calm by default: long fixations near the centre, an occasional short glance
+        const glance = Math.random() < 0.18
+        d.x = glance ? (Math.random() < 0.5 ? -1 : 1) * (0.45 + Math.random() * 0.35) : (Math.random() - 0.5) * 0.25
+        d.y = glance ? (Math.random() - 0.5) * 0.35 : (Math.random() - 0.5) * 0.12
+        d.next = glance ? 0.6 + Math.random() * 0.8 : 1.6 + Math.random() * 3
       }
       gx = clamp(gx + d.x * rig.idle.motion, -1, 1)
       gy = clamp(gy + d.y * rig.idle.motion, -1, 1)

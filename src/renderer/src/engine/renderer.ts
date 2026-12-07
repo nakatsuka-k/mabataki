@@ -20,10 +20,14 @@ uniform float uAlpha;
 uniform vec3 uTint;
 uniform float uTintAmt;
 uniform float uCut;
+uniform sampler2D uMask;
+uniform float uUseMask;
 out vec4 o;
 void main() {
   vec4 c = texture(uTex, vUv);
   if (c.a < uCut) discard;
+  // irises: multiplied by the eye-white mask drawn this frame (screen space, soft edge, follows blinks)
+  if (uUseMask > 0.5) c *= texelFetch(uMask, ivec2(gl_FragCoord.xy), 0).a;
   c.rgb = mix(c.rgb, uTint * c.a, uTintAmt);
   o = c * uAlpha;
 }`
@@ -56,7 +60,13 @@ export class Renderer {
     tint: WebGLUniformLocation
     tintAmt: WebGLUniformLocation
     cut: WebGLUniformLocation
+    mask: WebGLUniformLocation
+    useMask: WebGLUniformLocation
   }
+  // offscreen alpha target the eye-white masks are drawn into; the iris pass reads it
+  private maskTex: WebGLTexture | null = null
+  private maskFb: WebGLFramebuffer | null = null
+  private maskSize = [0, 0]
   private textures = new Map<string, WebGLTexture>()
   private layers = new Map<string, GpuLayer>()
   private model: MbModel | null = null
@@ -88,7 +98,9 @@ export class Renderer {
       alpha: gl.getUniformLocation(p, 'uAlpha')!,
       tint: gl.getUniformLocation(p, 'uTint')!,
       tintAmt: gl.getUniformLocation(p, 'uTintAmt')!,
-      cut: gl.getUniformLocation(p, 'uCut')!
+      cut: gl.getUniformLocation(p, 'uCut')!,
+      mask: gl.getUniformLocation(p, 'uMask')!,
+      useMask: gl.getUniformLocation(p, 'uUseMask')!
     }
   }
 
@@ -208,8 +220,9 @@ export class Renderer {
     gl.viewport(0, 0, this.canvas.width, this.canvas.height)
     const [r, g, b, a] = this.background
     gl.clearColor(r * a, g * a, b * a, a)
-    gl.clearStencil(0)
-    gl.clear(gl.COLOR_BUFFER_BIT | gl.STENCIL_BUFFER_BIT)
+    gl.clear(gl.COLOR_BUFFER_BIT)
+    const hasIris = !!model?.layers.some((l) => l.role === 'iris')
+    if (hasIris) this.ensureMask()
     if (!model) return
     gl.useProgram(this.prog)
     gl.enable(gl.BLEND)
@@ -221,6 +234,14 @@ export class Renderer {
     gl.uniform4f(this.loc.view, sx, sy, -view.cx * sx, -view.cy * sy)
     gl.activeTexture(gl.TEXTURE0)
     gl.uniform1f(this.loc.cut, 0)
+    gl.uniform1f(this.loc.useMask, 0)
+    gl.uniform1i(this.loc.mask, 1)
+    if (hasIris) {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, this.maskFb)
+      gl.clearColor(0, 0, 0, 0)
+      gl.clear(gl.COLOR_BUFFER_BIT)
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null)
+    }
     for (const layer of model.layers) {
       if (this.soloLayer && this.soloLayer !== layer.id) continue
       // eye-white masks are never seen: they mark the stencil the irises are clipped to (soloing shows them)
@@ -241,24 +262,47 @@ export class Renderer {
       gl.uniform1f(this.loc.tintAmt, hl ? 0.45 : 0)
       gl.bindVertexArray(gpu.vao)
       if (mask) {
-        gl.enable(gl.STENCIL_TEST)
-        gl.stencilFunc(gl.ALWAYS, 1, 0xff)
-        gl.stencilOp(gl.KEEP, gl.KEEP, gl.REPLACE)
-        gl.colorMask(false, false, false, false)
-        gl.uniform1f(this.loc.cut, 0.5)
-      } else if (clipped) {
-        gl.enable(gl.STENCIL_TEST)
-        gl.stencilFunc(gl.EQUAL, 1, 0xff)
-        gl.stencilOp(gl.KEEP, gl.KEEP, gl.KEEP)
+        gl.bindFramebuffer(gl.FRAMEBUFFER, this.maskFb)
+        gl.drawElements(gl.TRIANGLES, gpu.count, gpu.indexType, 0)
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null)
+        continue
+      }
+      if (clipped) {
+        gl.activeTexture(gl.TEXTURE1)
+        gl.bindTexture(gl.TEXTURE_2D, this.maskTex)
+        gl.activeTexture(gl.TEXTURE0)
+        gl.uniform1f(this.loc.useMask, 1)
       }
       gl.drawElements(gl.TRIANGLES, gpu.count, gpu.indexType, 0)
-      if (mask || clipped) {
-        gl.disable(gl.STENCIL_TEST)
-        gl.colorMask(true, true, true, true)
-        gl.uniform1f(this.loc.cut, 0)
+      if (clipped) {
+        // unbind at once: a sampler unit still holding the mask while the next mask pass renders into it is a
+        // feedback loop, and WebGL then drops that draw (the irises vanished)
+        gl.uniform1f(this.loc.useMask, 0)
+        gl.activeTexture(gl.TEXTURE1)
+        gl.bindTexture(gl.TEXTURE_2D, null)
+        gl.activeTexture(gl.TEXTURE0)
       }
     }
     gl.bindVertexArray(null)
+  }
+
+  private ensureMask() {
+    const gl = this.gl
+    const w = this.canvas.width
+    const h = this.canvas.height
+    if (this.maskTex && this.maskSize[0] === w && this.maskSize[1] === h) return
+    if (!this.maskTex) {
+      this.maskTex = gl.createTexture()
+      this.maskFb = gl.createFramebuffer()
+    }
+    gl.bindTexture(gl.TEXTURE_2D, this.maskTex)
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null)
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST)
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST)
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.maskFb)
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.maskTex, 0)
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null)
+    this.maskSize = [w, h]
   }
 
   /** Current deformed mesh of a layer, for overlays. */

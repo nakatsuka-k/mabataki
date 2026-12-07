@@ -82,6 +82,15 @@ async function runShots(win: BrowserWindow, dir: string) {
         const b64 = readFileSync(arg).toString('base64')
         await js(`window.__mabataki.open(${JSON.stringify(arg.split('/').pop())}, ${JSON.stringify(b64)});0`)
       } else if (kind === 'wait') await wait(Number(arg))
+      else if (kind === 'burst') {
+        // burst:<js>:<name> — run js, then 16 frames 25 ms apart (motion checks: blinks, swaps)
+        await js(`${arg};0`)
+        for (let f = 0; f < 16; f++) {
+          await snap(`${name}-${String(f).padStart(2, '0')}`)
+          await wait(25)
+        }
+        continue
+      }
       await wait(1800)
       if (name) await snap(name)
     }

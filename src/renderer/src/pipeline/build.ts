@@ -1007,9 +1007,7 @@ export async function buildModel(input: BuildInput, progress: Progress = () => {
     if (g) {
       // eye socket with an empty white, the white as a stencil mask, the iris on top clipped to it
       push(side === 'L' ? '目（左）' : '目（右）', 'eye', 'head', g.socket, overlayAlpha(reg), 0.28, { side })
-      const hard = new Float32Array(n)
-      for (let k = 0; k < n; k++) hard[k] = g.white[k]
-      push(side === 'L' ? '白目（左）' : '白目（右）', 'eyeMask', 'head', g.socket, hard, 0.28, { side })
+      push(side === 'L' ? '白目（左）' : '白目（右）', 'eyeMask', 'head', g.socket, g.white, 0.28, { side })
       push(side === 'L' ? '瞳（左）' : '瞳（右）', 'iris', 'head', g.irisImg, smoothAlpha(g.iris, w, h, 0.8, 2), 0.28, { side })
       return
     }
@@ -1086,7 +1084,7 @@ export function splitExpression(reg: Mask, eyes: Mask[], mouth: Mask | null, w: 
  * Splits one open eye into socket / white / iris using the "empty eyes" variant: the iris is what changed and turned
  * white. The iris is completed upward (the lid hides its top) so a downward glance shows no flat cut.
  */
-function splitIris(C: Img, E: Img, reg: Mask, w: number, h: number): { socket: Img; white: Mask; iris: Mask; irisImg: Img } | null {
+function splitIris(C: Img, E: Img, reg: Mask, w: number, h: number): { socket: Img; white: Float32Array; iris: Mask; irisImg: Img } | null {
   const n = w * h
   // skin around the eye: pale anime skin is almost white, so the white of the eye is told apart from it by colour
   const ring = sub(dilate(reg, w, h, 4), reg)
@@ -1104,7 +1102,26 @@ function splitIris(C: Img, E: Img, reg: Mask, w: number, h: number): { socket: I
     const fromSkin = Math.abs(r - skin[0]) + Math.abs(g - skin[1]) + Math.abs(b - skin[2])
     if (r * 0.3 + g * 0.59 + b * 0.11 > 140 && mx - Math.min(r, g, b) < 70 && fromSkin > 36) whiteish[i] = 1
   }
-  const d = and(and(diffMask(C, E, 30), reg), dilate(whiteish, w, h, 1))
+  // the upper lash line of the illustration bounds the opening: per column, the first run of very dark pixels from
+  // the top of the eye box. The model may redraw the lash a little higher, and that sliver must not count as eye.
+  const rb = bbox(reg, w, h)!
+  const below = new Uint8Array(n)
+  for (let x = rb.x; x < rb.x + rb.w; x++) {
+    let lim = -1
+    let inRun = false
+    for (let y = rb.y; y < rb.y + rb.h * 0.65; y++) {
+      const i = y * w + x
+      const j = i * 4
+      const dark = reg[i] && C.data[j] * 0.3 + C.data[j + 1] * 0.59 + C.data[j + 2] * 0.11 < 55
+      if (dark) inRun = true
+      else if (inRun) {
+        lim = y
+        break
+      }
+    }
+    for (let y = lim < 0 ? rb.y : lim; y < rb.y + rb.h; y++) below[y * w + x] = 1
+  }
+  const d = and(and(and(diffMask(C, E, 30), reg), dilate(whiteish, w, h, 1)), below)
   const cc = components(close(d, w, h, 2), w, h)
   const big = cc.comps.sort((a, b) => b.area - a.area)[0]
   const regN = count(reg)
@@ -1112,8 +1129,35 @@ function splitIris(C: Img, E: Img, reg: Mask, w: number, h: number): { socket: I
   let iris: Mask = new Uint8Array(n)
   for (let i = 0; i < n; i++) if (cc.labels[i] === big.label) iris[i] = 1
   iris = fillHoles(iris, w, h)
-  // white = the empty eye's white plus where the iris was, one blob, 1px over the lash line for the iris's soft edge
-  let white = close(or(whiteish, iris), w, h, 1)
+  // the sclera's soft shadow beside the iris also differs from the empty eye; keep only the strongly changed core
+  // so the moving iris does not drag grey wings along (the ellipse below restores its round shape)
+  {
+    const core = and(iris, diffMask(C, E, 60))
+    const kc = components(close(core, w, h, 1), w, h)
+    const kb = kc.comps.sort((a, b) => b.area - a.area)[0]
+    if (kb && kb.area > big.area * 0.35) {
+      const m: Mask = new Uint8Array(n)
+      for (let i = 0; i < n; i++) if (kc.labels[i] === kb.label) m[i] = 1
+      // the core plus the softer iris rim right next to it (highlights, the pale lower iris), not the far wings
+      iris = fillHoles(or(m, and(iris, dilate(m, w, h, 3))), w, h)
+    }
+  }
+  // opening = the empty eye's white (incl. the soft shadow under the lid) plus where the iris was, one blob
+  const whiteSoft = new Uint8Array(n)
+  for (let i = 0; i < n; i++) {
+    if (!reg[i]) continue
+    const j = i * 4
+    const r = E.data[j]
+    const g = E.data[j + 1]
+    const b = E.data[j + 2]
+    const fromSkin = Math.abs(r - skin[0]) + Math.abs(g - skin[1]) + Math.abs(b - skin[2])
+    if (r * 0.3 + g * 0.59 + b * 0.11 > 110 && Math.max(r, g, b) - Math.min(r, g, b) < 80 && fromSkin > 28) whiteSoft[i] = 1
+  }
+  // grow from the clear white into the soft shadow by a few px only: eyelid shading above the lash line is
+  // greyish too, and must not become part of the opening
+  let grown = or(whiteish, iris)
+  for (let k = 0; k < 3; k++) grown = or(grown, and(dilate(grown, w, h, 1), whiteSoft))
+  let white = fillHoles(close(grown, w, h, 2), w, h)
   {
     const wc = components(white, w, h)
     const keep = new Set<number>()
@@ -1121,11 +1165,11 @@ function splitIris(C: Img, E: Img, reg: Mask, w: number, h: number): { socket: I
     white = new Uint8Array(n)
     for (let i = 0; i < n; i++) if (keep.has(wc.labels[i])) white[i] = 1
   }
-  white = and(dilate(white, w, h, 1), reg)
-  // socket: the illustration everywhere except the white, which comes from the empty eyes (keeps the lashes and
-  // skin exactly as drawn even when the model touched them up)
+  white = and(and(white, reg), below)
+  // socket: the empty eyes across the whole opening and a little beyond, so nothing of the old iris stays behind
+  // when the iris moves (a leftover rim reads as a second iris); elsewhere the illustration as drawn
   const socket = cloneImg(C)
-  const soft = smoothAlpha(dilate(white, w, h, 1), w, h, 0.8, 2)
+  const soft = smoothAlpha(dilate(white, w, h, 2), w, h, 1, 1.6)
   for (let i = 0; i < n; i++) {
     const t = soft[i]
     if (!t) continue
@@ -1139,13 +1183,15 @@ function splitIris(C: Img, E: Img, reg: Mask, w: number, h: number): { socket: I
   const ry = Math.max(bb.h / 2, rx * 1.12)
   const cx = bb.x + rx
   const cy = bb.y + bb.h - ry
-  const ell = ellipseMask(w, h, cx, cy, rx, ry)
+  // only completed upward (under the lid); below, the drawn iris is kept as is
+  const ell = and(ellipseMask(w, h, cx, cy, rx, ry), rectMask(w, h, 0, 0, w - 1, bb.y + bb.h * 0.45))
   const ext = or(iris, ell)
   const irisImg = cloneImg(C)
   const known = erode(iris, w, h, 1)
   if (count(known) > 10) pushPull(irisImg, known, sub(ext, known))
   for (let i = 0; i < n; i++) if (ext[i]) irisImg.data[i * 4 + 3] = 255
-  return { socket, white, iris: ext, irisImg }
+  // the mask is soft: the iris fades into the lash line instead of a pixel staircase
+  return { socket, white: smoothAlpha(white, w, h, 0.9, 1.8), iris: ext, irisImg }
 }
 
 /** Debug visual of the label map (for the build screen). */

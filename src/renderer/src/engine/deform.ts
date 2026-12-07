@@ -225,8 +225,9 @@ export function deformLayer(model: MbModel, layer: MbLayer, mesh: Mesh, pose: Po
     localPivotY = er.y + er.h * 0.62
     if (layer.role === 'iris') {
       // free room inside the eye white is about a quarter of the eye width per side; vertical travel is small
-      shiftX = (pose.gazeX ?? 0) * er.w * 0.13
-      shiftY = (pose.gazeY ?? 0) * er.h * 0.07
+      // small travel reads natural; big swings leave a lot of bare white and look startled
+      shiftX = (pose.gazeX ?? 0) * er.w * 0.085
+      shiftY = (pose.gazeY ?? 0) * er.h * 0.045
     }
     // the open eye squashes toward the lower lid; it is swapped for the closed eye only in a short window
     if (layer.role !== 'eyeClosed') localScaleY = lerp(0.18, 1, smooth(0.12, 1, o))
