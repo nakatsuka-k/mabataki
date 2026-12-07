@@ -350,7 +350,8 @@ export class Animator {
         // damping ratio 0.3..0.8 (default ~0.55; measured on the coupled 3-node chain): one visible overshoot (~15%) after a jump, then it settles in under a second, like something with weight
         const zeta = 0.3 + 0.5 * clamp(l.physics!.damping * rig.hair.damping * 2, 0, 1)
         const amt = l.physics!.amount * rig.hair.amount
-        const limit = c.length * 0.22
+        // per-lock chains swing less far: neighbouring locks fanning out wide read as a second head of hair
+        const limit = c.length * (c.width ? 0.09 : 0.22)
         const out3: Vec2[] = []
         for (let i = 0; i < 3; i++) {
           const f = (i + 1) / 3

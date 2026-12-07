@@ -261,6 +261,18 @@ export function deformLayer(model: MbModel, layer: MbLayer, mesh: Mesh, pose: Po
     const lx = localScaleX !== 1 ? localPivotX + (rx - localPivotX) * localScaleX : rx
     const p = transformPoint(model, layer.group, layer.depth, lx, ry, pose)
     if (layer.role === 'hairBack' || layer.role === 'hairAcc') wrapBackHair(model, p, rx, ry, pose)
+    if ((layer.role === 'hairFront' || layer.role === 'hairBack' || layer.role === 'hairAcc') && layer.group === 'head') {
+      // below the chin long hair lies on the shoulders and back: it follows the body there, not the head's parallax.
+      // Otherwise the side locks, the back hair and the body slide against each other and the hair shows twice,
+      // with slivers and gaps along the shoulders (physics still swings the tips)
+      const lowerH = model.rig.faceRadius.y / 1.1
+      const t = smooth(model.rig.eyeLine + lowerH * 0.7, model.rig.eyeLine + lowerH * 2.2, ry)
+      if (t > 0) {
+        const q = transformPoint(model, 'body', 0, lx, ry, pose)
+        p.x += (q.x - p.x) * t
+        p.y += (q.y - p.y) * t
+      }
+    }
 
     if (hair && chains) {
       let wsum = 0

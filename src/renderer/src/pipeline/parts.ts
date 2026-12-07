@@ -9,6 +9,8 @@ import {
   despillAll,
   keyShare,
   bbox,
+  sub,
+  and,
   colourCurves,
   close,
   count,
@@ -315,7 +317,7 @@ function strandChains(m: Mask, w: number, h: number, rootAt: (x: number, top: nu
     const len = b[px] - rootY
     if (len < prom * 2) return
     // deterministic stiffness spread 0.8..1.2 so neighbours drift out of phase
-    const k = 0.8 + 0.4 * (((px * 2654435761) >>> 0) % 1000) / 1000
+    const k = 0.9 + 0.2 * (((px * 2654435761) >>> 0) % 1000) / 1000
     chains.push({ root: { x: px, y: rootY }, length: len, anchorX: px, width: Math.max(8, (rx - lx) * 0.45), k })
   })
   return chains
@@ -456,7 +458,37 @@ export async function buildFromParts(input: PartsInput, progress: Progress = () 
   // hanging over the face) and grow the neck into a head-sized column
   const clip = (img: Img, allowed: Mask) => {
     const soft = smoothAlpha(allowed, w, h, 1.2, 1.6)
-    for (let i = 0; i < n; i++) img.data[i * 4 + 3] = Math.round(img.data[i * 4 + 3] * soft[i])
+    const cut = new Uint8Array(n)
+    for (let i = 0; i < n; i++) {
+      const before = img.data[i * 4 + 3]
+      img.data[i * 4 + 3] = Math.round(before * soft[i])
+      if (before > 128 && img.data[i * 4 + 3] < 128) cut[i] = 1
+    }
+    // a cut through the drawing leaves a pale edge with no line; anime silhouettes are outlined, so the new edge
+    // gets the part's own line colour (a pale rim reads as a second outline once the layers move apart)
+    if (!count(cut)) return
+    const lum: number[] = []
+    for (let i = 0; i < n; i += 3) if (img.data[i * 4 + 3] > 230) lum.push(img.data[i * 4] * 0.3 + img.data[i * 4 + 1] * 0.59 + img.data[i * 4 + 2] * 0.11)
+    lum.sort((p, q) => p - q)
+    const thr = lum[Math.floor(lum.length * 0.03)] ?? 60
+    let lr = 0
+    let lg = 0
+    let lb = 0
+    let ln = 0
+    for (let i = 0; i < n; i++) {
+      const j = i * 4
+      if (img.data[j + 3] > 230 && img.data[j] * 0.3 + img.data[j + 1] * 0.59 + img.data[j + 2] * 0.11 <= thr) (lr += img.data[j]), (lg += img.data[j + 1]), (lb += img.data[j + 2]), ln++
+    }
+    if (!ln) return
+    const near = dilate(cut, w, h, 2)
+    const band = and(near, sub(dilate(cut, w, h, 3), cut))
+    for (let i = 0; i < n; i++) {
+      const j = i * 4
+      if (!band[i] || img.data[j + 3] < 40) continue
+      img.data[j] = lr / ln
+      img.data[j + 1] = lg / ln
+      img.data[j + 2] = lb / ln
+    }
   }
   if (hairO) {
     {
@@ -464,8 +496,29 @@ export async function buildFromParts(input: PartsInput, progress: Progress = () 
       if (front) clip(front, hairZone)
       // back hair may also sit behind the character (that is where it is drawn in), never out in the open
       if (back) {
-        const z = hairZone.slice()
-        for (let i = 0; i < n; i++) if (Nm[i]) z[i] = 1
+        // the back hair is drawn a little wider than the illustration's hair; where it is the outermost hair its
+        // outline must be the illustration's, or a second contour shows around the character
+        const z = dilate(hairO, w, h, 2)
+        // behind the body it may continue (that is where it is drawn in), but stopping short of the body's outline:
+        // the body sways against the hair, and hair cut flush with the outline peeks out as a thin second edge
+        const inBody = erode(Nm, w, h, 2)
+        for (let i = 0; i < n; i++) if (inBody[i]) z[i] = 1
+        // over the crown the front hair is the silhouette: back hair stays inside it (else its own, slightly larger
+        // outline rings the head like a double exposure)
+        if (front) {
+          // inset by how far the front hair moves against the back hair on a full head turn (parallax), so the
+          // crown of the back hair never peeks out above the bangs
+          const margin = Math.max(3, Math.round(rig.faceRadius.x * 0.15))
+          const fm = alphaMask(front, 128)
+          const fIn = erode(fm, w, h, margin)
+          // fades out over the temples so no straight-edged chunk is left beside the head
+          const yEnd = Math.round(eyeLine + lowerH * 0.3)
+          for (let y = 0; y < yEnd; y++)
+            for (let x = 0; x < w; x++) {
+              const i = y * w + x
+              if (!fIn[i] && !(Nm[i] && !hairO[i]) && (y < eyeLine || Math.abs(x - faceCx) < faceW * (0.62 + (0.2 * (yEnd - y)) / (yEnd - eyeLine)))) z[i] = 0
+            }
+        }
         clip(back, z)
       }
       notes.push('hair-clipped')
