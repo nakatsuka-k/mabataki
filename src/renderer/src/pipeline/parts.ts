@@ -915,7 +915,7 @@ export async function buildFromParts(input: PartsInput, progress: Progress = () 
           for (let i = 0; i < n; i++) notF[i] = fs[i] ? 0 : 1
           const dIn = distanceFrom(notF, w, h)
           const near = dilate(fm, w, h, margin * 4)
-          const clearD = margin * 5
+          const clearD = margin * 2
           for (let y = 0; y < yEnd; y++) {
             if (y < yCrown) {
               for (let x = 0; x < w; x++) {
