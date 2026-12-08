@@ -457,6 +457,16 @@ function dropOutside(img: Img, allow: Mask, minInside = 0.3) {
   return k
 }
 
+/** Removes stray thin lines left from a faint copy of the whole picture (image models leave such ghost outlines
+ *  around an isolated piece): only what lies near a solid part of the piece stays. */
+function dropStrayLines(img: Img, r = 2) {
+  const m = alphaMask(img, 128)
+  const core = dilate(erode(m, img.w, img.h, r), img.w, img.h, r + 3)
+  let k = 0
+  for (let i = 0; i < m.length; i++) if (img.data[i * 4 + 3] && !core[i]) (img.data[i * 4 + 3] = 0), k++
+  return k
+}
+
 /** Alpha-over of several layers into one image of the same size. */
 function overAll(w: number, h: number, imgs: Img[]): Img {
   const o = makeImg(w, h)
@@ -817,6 +827,7 @@ export async function buildFromParts(input: PartsInput, progress: Progress = () 
     const inHair = hairO ? dilate(hairO, w, h, Math.max(6, Math.round(w * 0.012))) : null
     const reg = (src: Img, name: string) => {
       const img = registerPart(O, src, input.key, refO, undefined, notes, name, true)
+      dropStrayLines(img)
       if (inHair) dropOutside(img, inHair, 0.5)
       const m = alphaMask(img, 128)
       const a = count(m)
@@ -1240,6 +1251,7 @@ export async function buildFromParts(input: PartsInput, progress: Progress = () 
     const reg = (src: Img | undefined, name: string) => {
       if (!src) return null
       const img = registerPart(O, src, input.key, refN, undefined, notes, name, true)
+      dropStrayLines(img)
       dropOutside(img, allow, 0.5)
       const m = alphaMask(img, 128)
       const a = count(m)
