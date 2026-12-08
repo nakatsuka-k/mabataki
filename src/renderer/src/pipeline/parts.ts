@@ -1362,11 +1362,31 @@ export async function buildFromParts(input: PartsInput, progress: Progress = () 
       let k = 0
       for (let i = 0; i < n; i++) if (m[i] && allow[i]) k++
       notes.push(`q:${name}:${(k / a).toFixed(2)}`, `qw:${name}:${Math.min(1, (k / a - 0.9) / 0.1 * 0.07 + 0.93).toFixed(2)}`)
-      return k / a >= 0.9 ? img : null
+      if (k / a >= 0.9) return img
+      // drawn a little past the character's outline (a cape or a skirt flaring out into the background): what sticks
+      // out goes, with an outline at the cut, and the look check below decides whether the pieces are used
+      if (k / a >= 0.72 && (name === 'upper' || name === 'lower')) {
+        clip(img, allow)
+        notes.push(`body-trim:${name}`)
+        return img
+      }
+      return null
     }
     const U = reg(input.upperBody, 'upper')
     Ukept = U
-    const Lo = reg(input.lowerBody, 'lower')
+    let Lo = reg(input.lowerBody, 'lower')
+    // a lower body that reaches up to the head is the whole figure drawn again: drawn once more
+    if (Lo) {
+      // (told by the face: a lower body has nothing where the face is)
+      const lm = alphaMask(Lo, 128)
+      let inFace = 0
+      for (let y = Math.max(0, Math.round(eyeLine - lowerH * 0.3)); y < Math.round(chinY - lowerH * 0.2); y++)
+        for (let x = Math.round(faceCx - faceW * 0.3); x <= Math.round(faceCx + faceW * 0.3); x++) if (x >= 0 && x < w && lm[y * w + x]) inFace++
+      if (inFace > faceW * lowerH * 0.15) {
+        notes.push('qw:lower:0', 'lower-is-whole')
+        Lo = null
+      }
+    }
     if (!U || !Lo) return (notes.push('whole-body-skip:fit'), null)
     // no head on the upper body (the neck stays a narrow column)
     {
@@ -1412,7 +1432,7 @@ export async function buildFromParts(input: PartsInput, progress: Progress = () 
         }
       }
     }
-    const arms: { img: Img; side: 'L' | 'R' }[] = []
+    const arms: { img: Img; side: 'L' | 'R'; both?: boolean }[] = []
     for (const [src, sd] of [
       [input.armL, 'L'],
       [input.armR, 'R']
@@ -1455,6 +1475,46 @@ export async function buildFromParts(input: PartsInput, progress: Progress = () 
           armsInUpper = true
           notes.push('arms-in-upper')
         }
+      }
+    }
+    // an arm that was not drawn on its own, with an upper body drawn without arms: the arm is the whole body drawing
+    // where the upper body has nothing (it lies on top of everything there, so its outline is its own)
+    if (!armsInUpper && !arms.length) {
+      // hands held together in front: the arms are one piece across the middle (only following the body)
+      const um0 = dilate(alphaMask(U, 128), w, h, 2)
+      const bm0 = alphaMask(B, 128)
+      const r0 = Math.max(2, Math.round(faceW * 0.02))
+      const d0 = new Uint8Array(n)
+      for (let i = 0; i < n; i++) d0[i] = bm0[i] && !um0[i] && i / w > chinY ? 1 : 0
+      const op0 = and(dilate(erode(d0, w, h, r0), w, h, r0 + 2), bm0)
+      const cc0 = components(op0, w, h)
+      const across = cc0.comps.filter((c) => c.area > n * 0.004 && c.x0 < rig.hip.x - faceW * 0.1 && c.x1 > rig.hip.x + faceW * 0.1)
+      if (across.length) {
+        const img = makeImg(w, h)
+        const keep = new Set(cc0.comps.filter((c) => c.area > n * 0.004).map((c) => c.label))
+        for (let i = 0; i < n; i++) if (keep.has(cc0.labels[i])) img.data.set(B.data.subarray(i * 4, i * 4 + 4), i * 4)
+        arms.push({ img, side: 'L', both: true })
+        notes.push('arm-from-body:both')
+      }
+    }
+    if (!armsInUpper && !arms.some((a) => a.both)) {
+      const um = dilate(alphaMask(U, 128), w, h, 2)
+      const bmA = alphaMask(B, 128)
+      const r = Math.max(2, Math.round(faceW * 0.02))
+      for (const sx of ['L', 'R'] as const) {
+        if (arms.some((a) => a.side === sx)) continue
+        const d = new Uint8Array(n)
+        for (let i = 0; i < n; i++) d[i] = bmA[i] && !um[i] && i / w > chinY && ((i % w) < rig.hip.x) === (sx === 'L') ? 1 : 0
+        const op = and(dilate(erode(d, w, h, r), w, h, r + 2), bmA)
+        const cc = components(op, w, h)
+        const c = cc.comps.sort((p, q) => q.area - p.area)[0]
+        if (!c || c.area < n * 0.004) continue
+        const bh = c.y1 - c.y0
+        if (c.y0 > chinY + lowerH * 2.6 || bh < lowerH * (sd ? 0.7 : 1.8)) continue
+        const img = makeImg(w, h)
+        for (let i = 0; i < n; i++) if (cc.labels[i] === c.label) img.data.set(B.data.subarray(i * 4, i * 4 + 4), i * 4)
+        arms.push({ img, side: sx })
+        notes.push(`arm-from-body:${sx}`)
       }
     }
     // together they must make the body of the illustration (the regular body drawing): else the pieces are not used
@@ -1572,8 +1632,8 @@ export async function buildFromParts(input: PartsInput, progress: Progress = () 
       const shoulder = { x: Math.round(mid(bb.y, bb.y + Math.round(bb.h * 0.08))), y: Math.round(bb.y + bb.h * 0.05) }
       const hand = { x: Math.round(mid(bb.y + Math.round(bb.h * 0.9), bb.y + bb.h - 1)), y: bb.y + bb.h }
       // hands held together in front: the arm only follows the body
-      const across = a.side === 'L' ? bb.x + bb.w > faceCx + faceW * 0.1 : bb.x < faceCx - faceW * 0.1
-      const l = make(a.side === 'L' ? '左腕' : '右腕', 'arm', a.img, 0.02, { side: a.side, group: 'body', arm: { shoulder, hand, swing: !across } })
+      const across = a.both || (a.side === 'L' ? bb.x + bb.w > faceCx + faceW * 0.1 : bb.x < faceCx - faceW * 0.1)
+      const l = make(a.both ? '両腕' : a.side === 'L' ? '左腕' : '右腕', 'arm', a.img, 0.02, { side: a.both ? undefined : a.side, group: 'body', arm: { shoulder, hand, swing: !across } })
       if (l) res.push(l)
     }
     notes.push(`whole-body-layers:${res.length}`)
@@ -2328,6 +2388,32 @@ export async function buildFromParts(input: PartsInput, progress: Progress = () 
     }
   }
   // both arms drawn well, but the upper body came with its arms: their place, to be filled in on the upper body
+
+  // one arm drawn well (and carried by the upper body too), the other failed: the good one mirrored about the body's
+  // middle marks where the other is, for drawing it again
+  if (complete && B && armsInUpperM.length === 1) {
+    const good = armsInUpperM[0]
+    const bm = dilate(alphaMask(B, 128), w, h, 3)
+    const cx = rig.hip.x
+    const m = new Uint8Array(n)
+    for (let i = 0; i < n; i++) {
+      if (!good[i]) continue
+      const x = Math.round(2 * cx - (i % w))
+      if (x < 0 || x >= w) continue
+      const j = ((i / w) | 0) * w + x
+      if (bm[j]) m[j] = 1
+    }
+    const gb = bbox(good, w, h)
+    const sd = gb && gb.x + gb.w / 2 < cx ? 'R' : 'L'
+    if (!armOk[sd] && count(m) > n * 0.003) {
+      guides[`arm${sd}`] = dilate(m, w, h, 2)
+      // the other arm is filled in too (where it is marked by the mirror image): it is then taken from the whole body
+      // drawing, where it lies on top of everything
+      const both = dilate(m, w, h, Math.max(3, Math.round(w * 0.004)))
+      for (let i = 0; i < n; i++) if (good[i]) both[i] = 1
+      armsInUpperM.push(both)
+    }
+  }
   if (complete && armsInUpperM.length === 2) {
     const m = new Uint8Array(n)
     for (const a of armsInUpperM) for (let i = 0; i < n; i++) if (a[i]) m[i] = 1
