@@ -1996,7 +1996,8 @@ export async function buildFromParts(input: PartsInput, progress: Progress = () 
   }
   for (const l of inner.layers) {
     // the hairless build has no hair; a stray hair layer would be a part-map mistake
-    if (l.meta.role === 'hairBack' || l.meta.role === 'hairFront' || l.meta.role === 'hairAcc') continue
+    // (nor the back of a hairless head, which the builder makes for a character without hair: the bald head is ours)
+    if (l.meta.role === 'hairBack' || l.meta.role === 'hairFront' || l.meta.role === 'hairAcc' || l.meta.role === 'extra') continue
     if (l.meta.role === 'face' && faceAllowed) {
       const { x: rx, y: ry } = l.meta.rect
       for (let y = 0; y < l.img.h; y++)
