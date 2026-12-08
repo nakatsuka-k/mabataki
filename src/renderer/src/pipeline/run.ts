@@ -517,7 +517,8 @@ export const frontPick = (notes: string[]) => notes.find((x) => x.startsWith('pi
 export const partQuality = (notes: string[]) =>
   Object.fromEntries(notes.filter((x) => x.startsWith('q:')).map((x) => [x.split(':')[1], Number(x.split(':')[2])]))
 
-const HEAD_PARTS = new Set(['part:hairBangs', 'part:hairSideL', 'part:hairSideR', 'part:hairFront', 'part:accessories'])
+// (the back hair too: the box is only used when the head, hair included, is small in the picture)
+const HEAD_PARTS = new Set(['part:hairBangs', 'part:hairSideL', 'part:hairSideR', 'part:hairFront', 'part:hairBack', 'part:accessories'])
 type Box = { x: number; y: number; w: number; h: number }
 
 /** Around the hair, face and head wear, in the picture's own aspect; null when the head is big in the picture anyway. */

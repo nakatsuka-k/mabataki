@@ -1345,6 +1345,7 @@ export async function buildFromParts(input: PartsInput, progress: Progress = () 
   let neckImg: Img | null = null
   let armsInUpper = false
   let Ukept: Img | null = null
+  const LOOK_DIFF = 0.3
   const wholeBody = (): BuiltLayer[] | null => {
     if (!input.upperBody || !input.lowerBody || !B) return null
     const allow = dilate(Nm, w, h, 4)
@@ -1450,23 +1451,75 @@ export async function buildFromParts(input: PartsInput, progress: Progress = () 
       }
     }
     // together they must make the body of the illustration (the regular body drawing): else the pieces are not used
-    const C = overAll(w, h, [Lo, ...(neckImg ? [neckImg] : []), U, ...arms.map((a) => a.img)])
-    const cm = and(alphaMask(C, 128), belowChin)
     const bm = and(alphaMask(B, 128), belowChin)
     const bmD = dilate(bm, w, h, 4)
-    let hit = 0
-    let bA = 0
-    let cIn = 0
-    let cA = 0
-    for (let i = 0; i < n; i++) {
-      if (bm[i]) (bA++, cm[i] && hit++)
-      if (cm[i]) (cA++, bmD[i] && cIn++)
+    const measure = () => {
+      const C = overAll(w, h, [Lo, ...(neckImg ? [neckImg] : []), U, ...arms.map((a) => a.img)])
+      const cm = and(alphaMask(C, 128), belowChin)
+      let hit = 0
+      let bA = 0
+      let cIn = 0
+      let cA = 0
+      for (let i = 0; i < n; i++) {
+        if (bm[i]) (bA++, cm[i] && hit++)
+        if (cm[i]) (cA++, bmD[i] && cIn++)
+      }
+      // and it must look like the body: put together, the pieces show the same colours as the whole body drawing
+      // (shapes alone pass a lower body drawn shrunk with invented shoes, or a skirt that lost its shape)
+      // (per piece, over what of it shows: a lower body drawn shrunk with invented shoes shows only a few rows below
+      // the jacket, but those rows are all wrong)
+      const order = [Lo, ...(neckImg ? [neckImg] : []), U, ...arms.map((a) => a.img)]
+      let worst = 0
+      const above = new Uint8Array(n)
+      for (let k = order.length - 1; k >= 0; k--) {
+        const P = order[k]
+        let vis = 0
+        let bad = 0
+        for (let i = 0; i < n; i++) {
+          if (P.data[i * 4 + 3] < 128) continue
+          if (!above[i] && bm[i]) {
+            vis++
+            const j = i * 4
+            if (Math.abs(P.data[j] - B!.data[j]) + Math.abs(P.data[j + 1] - B!.data[j + 1]) + Math.abs(P.data[j + 2] - B!.data[j + 2]) > 90) bad++
+          }
+        }
+        for (let i = 0; i < n; i++) if (P.data[i * 4 + 3] >= 128) above[i] = 1
+        if (vis > n * 0.002) worst = Math.max(worst, bad / vis)
+      }
+      return { cm, cov: bA ? hit / bA : 0, prec: cA ? cIn / cA : 0, diff: worst }
     }
+    let { cm, cov, prec, diff } = measure()
+    // nearly there, with a small piece missing (the hands an upper body was drawn without, a skirt the lower body
+    // lost): that piece comes from the whole body drawing, onto the piece it joins
+    if (cov >= 0.85 && cov < 0.95 && prec >= 0.92) {
+      const miss = sub(bm, dilate(cm, w, h, 1))
+      const cc = components(miss, w, h)
+      const um = alphaMask(U, 128)
+      const lm = alphaMask(Lo, 128)
+      let added = 0
+      for (const c of cc.comps) {
+        if (c.area < n * 0.0003) continue
+        const one = new Uint8Array(n)
+        for (let i = 0; i < n; i++) if (cc.labels[i] === c.label) one[i] = 1
+        const ring = sub(dilate(one, w, h, 3), one)
+        let tu = 0
+        let tl = 0
+        for (let i = 0; i < n; i++) if (ring[i]) (um[i] && tu++, lm[i] && tl++)
+        if (!tu && !tl) continue
+        const T: Img = tu >= tl ? U : Lo
+        const grow = dilate(one, w, h, 2)
+        for (let i = 0; i < n; i++)
+          if (grow[i] && B.data[i * 4 + 3] > T.data[i * 4 + 3]) (T.data.set(B.data.subarray(i * 4, i * 4 + 4), i * 4), added++)
+      }
+      if (added) {
+        ;({ cm, cov, prec, diff } = measure())
+        notes.push(`whole-body-patch:${added}`)
+      }
+    }
+    void cm
     // nothing missing (an arm left out) and nothing extra
-    const cov = bA ? hit / bA : 0
-    const prec = cA ? cIn / cA : 0
-    notes.push(`whole-body:${cov.toFixed(2)}/${prec.toFixed(2)}`)
-    if (cov < 0.95 || prec < 0.92) return null
+    notes.push(`whole-body:${cov.toFixed(2)}/${prec.toFixed(2)}/${diff.toFixed(3)}`)
+    if (cov < 0.95 || prec < 0.92 || diff > LOOK_DIFF) return null
     // the hip: half way through the band where upper and lower body overlap
     const um = alphaMask(U, 128)
     const lm = alphaMask(Lo, 128)
@@ -1808,12 +1861,14 @@ export async function buildFromParts(input: PartsInput, progress: Progress = () 
     if (A) {
       // solid pieces only: faint ghost outlines of the rest of the character are thin lines with no solid core
       {
-        const core = erode(alphaMask(A, 200), w, h, 2)
+        // (on a small head a hairpin is only a few pixels wide: the test scales with the face)
+        const tinyHead = faceW < w * 0.2
+        const core = erode(alphaMask(A, 200), w, h, tinyHead ? 1 : 2)
         const m0 = alphaMask(A, 24)
         const c0 = components(m0, w, h)
         const coreN = new Float64Array(c0.comps.length + 2)
         for (let i = 0; i < n; i++) if (core[i] && c0.labels[i]) coreN[c0.labels[i]]++
-        const keep = new Set(c0.comps.filter((c) => coreN[c.label] >= Math.max(30, c.area * 0.2)).map((c) => c.label))
+        const keep = new Set(c0.comps.filter((c) => coreN[c.label] >= Math.max(tinyHead ? 8 : 30, c.area * 0.2)).map((c) => c.label))
         for (let i = 0; i < n; i++) if (m0[i] && !keep.has(c0.labels[i])) A.data[i * 4 + 3] = 0
       }
       // the hair parts were drawn with the head wear on them: take it out of the hair, so it is not there twice when
@@ -2121,7 +2176,7 @@ export async function buildFromParts(input: PartsInput, progress: Progress = () 
     if (A) {
       const am = alphaMask(A, 64)
       const cc = components(am, w, h)
-      const big = cc.comps.filter((c) => c.area >= n * 0.0003)
+      const big = cc.comps.filter((c) => c.area >= (faceW < w * 0.2 ? n * 0.00005 : n * 0.0003))
       const pieceOf = new Int32Array(n).fill(-1)
       for (let i = 0; i < n; i++) {
         const lb = cc.labels[i]
