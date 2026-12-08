@@ -170,6 +170,7 @@ function partPromptBase(part: string, key: KeyColour): string {
       )
     case 'lowerBody':
       return (
+        'Same size and position as in the picture: never shrink or move it, and draw nothing below the bottom edge of the picture (if the legs leave the picture, they stay cut off there; do not invent feet or shoes). ' +
         'Wings and a tail are not part of it (paint them background and draw the body and clothes behind them). ' +
         'The image is a character with no hair. Keep ONLY the lower body: from the waist down (hips, skirt or trousers, legs, ' +
         'socks, shoes). Remove the head, the neck, the upper body above the waist and both arms and hands, and paint background ' +

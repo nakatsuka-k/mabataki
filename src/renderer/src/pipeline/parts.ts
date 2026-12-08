@@ -1447,7 +1447,7 @@ export async function buildFromParts(input: PartsInput, progress: Progress = () 
         for (let i = 0; i < n; i++) if (m[i]) (aAll++, um[i] && oAll++)
         for (let y = Math.round(bb.y + bb.h * 0.8); y < bb.y + bb.h; y++)
           for (let x = bb.x; x < bb.x + bb.w; x++) if (m[y * w + x]) (a++, um[y * w + x] && o++)
-        if (o > a * 0.5 || oAll > aAll * 0.75) (arms.splice(k, 1), (armsInUpper = true))
+        if (o > a * 0.5 || oAll > aAll * 0.75) (arms.splice(k, 1), (armsInUpper = true), notes.push('arms-in-upper'))
       }
     }
     // together they must make the body of the illustration (the regular body drawing): else the pieces are not used
@@ -1470,6 +1470,7 @@ export async function buildFromParts(input: PartsInput, progress: Progress = () 
       // the jacket, but those rows are all wrong)
       const order = [Lo, ...(neckImg ? [neckImg] : []), U, ...arms.map((a) => a.img)]
       let worst = 0
+      const badM = new Uint8Array(n)
       const above = new Uint8Array(n)
       for (let k = order.length - 1; k >= 0; k--) {
         const P = order[k]
@@ -1480,18 +1481,21 @@ export async function buildFromParts(input: PartsInput, progress: Progress = () 
           if (!above[i] && bm[i]) {
             vis++
             const j = i * 4
-            if (Math.abs(P.data[j] - B!.data[j]) + Math.abs(P.data[j + 1] - B!.data[j + 1]) + Math.abs(P.data[j + 2] - B!.data[j + 2]) > 90) bad++
+            if (Math.abs(P.data[j] - B!.data[j]) + Math.abs(P.data[j + 1] - B!.data[j + 1]) + Math.abs(P.data[j + 2] - B!.data[j + 2]) > 90) (bad++, (badM[i] = 1))
           }
         }
         for (let i = 0; i < n; i++) if (P.data[i * 4 + 3] >= 128) above[i] = 1
         if (vis > n * 0.002) worst = Math.max(worst, bad / vis)
       }
-      return { cm, cov: bA ? hit / bA : 0, prec: cA ? cIn / cA : 0, diff: worst }
+      // and the biggest solid patch that looks different (bare shoulders drawn on a jacket), in face areas
+      const bcc = components(dilate(erode(badM, w, h, 3), w, h, 3), w, h)
+      const blob = bcc.comps.reduce((a, c) => Math.max(a, c.area), 0) / Math.max(1, faceW * faceW)
+      return { cm, cov: bA ? hit / bA : 0, prec: cA ? cIn / cA : 0, diff: worst, blob }
     }
-    let { cm, cov, prec, diff } = measure()
+    let { cm, cov, prec, diff, blob } = measure()
     // nearly there, with a small piece missing (the hands an upper body was drawn without, a skirt the lower body
     // lost): that piece comes from the whole body drawing, onto the piece it joins
-    if (cov >= 0.85 && cov < 0.95 && prec >= 0.92) {
+    if (cov >= 0.85 && cov < 0.995 && prec >= 0.92) {
       const miss = sub(bm, dilate(cm, w, h, 1))
       const cc = components(miss, w, h)
       const um = alphaMask(U, 128)
@@ -1512,14 +1516,15 @@ export async function buildFromParts(input: PartsInput, progress: Progress = () 
           if (grow[i] && B.data[i * 4 + 3] > T.data[i * 4 + 3]) (T.data.set(B.data.subarray(i * 4, i * 4 + 4), i * 4), added++)
       }
       if (added) {
-        ;({ cm, cov, prec, diff } = measure())
+        ;({ cm, cov, prec, diff, blob } = measure())
         notes.push(`whole-body-patch:${added}`)
       }
     }
     void cm
     // nothing missing (an arm left out) and nothing extra
-    notes.push(`whole-body:${cov.toFixed(2)}/${prec.toFixed(2)}/${diff.toFixed(3)}`)
-    if (cov < 0.95 || prec < 0.92 || diff > LOOK_DIFF) return null
+    notes.push(`whole-body:${cov.toFixed(2)}/${prec.toFixed(2)}/${diff.toFixed(3)}/${blob.toFixed(3)}`)
+    // (after patching nothing may be missing: a pair of hands or a hole in a shoulder shows at once)
+    if (cov < 0.98 || prec < 0.92 || diff > LOOK_DIFF || blob > 0.045) return null
     // the hip: half way through the band where upper and lower body overlap
     const um = alphaMask(U, 128)
     const lm = alphaMask(Lo, 128)
@@ -2199,6 +2204,25 @@ export async function buildFromParts(input: PartsInput, progress: Progress = () 
       big.forEach((c, k) => {
         const img = makeImg(w, h)
         for (let i = 0; i < n; i++) if (pieceOf[i] === k) img.data.set(A!.data.subarray(i * 4, i * 4 + 4), i * 4)
+        // a small piece showing in the illustration (a hairpin) takes the illustration's own colours: too small for a
+        // colour curve, and image models redraw small things a shade off (a gold pin coming back orange)
+        if (c.area < faceW * faceW * 0.06) {
+          // only when it is the same thing in the same place (close colours), not something drawn where there is none
+          const pm = alphaMask(img, 128)
+          let a = 0
+          let dsum = 0
+          for (let i = 0; i < n; i++) {
+            if (!pm[i]) continue
+            a++
+            const j = i * 4
+            dsum += Math.abs(img.data[j] - O.data[j]) + Math.abs(img.data[j + 1] - O.data[j + 1]) + Math.abs(img.data[j + 2] - O.data[j + 2])
+          }
+          // (a tiny piece, a few pixels wide, shows the illustration's look exactly: hairpin and the hair around it)
+          if (a && (dsum / a < 110 || c.area < faceW * faceW * 0.02)) {
+            for (let i = 0; i < n; i++) if (img.data[i * 4 + 3] && O.data[i * 4 + 3] > 200) img.data.set(O.data.subarray(i * 4, i * 4 + 3), i * 4)
+            notes.push('acc-own-colour')
+          }
+        }
         const at = { x: Math.round(c.cx), y: Math.round(c.cy) }
         // fastened to the topmost hair lock under its centre (else the nearest lock, else the head)
         const covers = (l: BuiltLayer) => {
