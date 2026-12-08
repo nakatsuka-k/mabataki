@@ -3,7 +3,33 @@
 // and the hidden areas are drawn rather than smeared. The hairless image comes first; the rest builds on it.
 export type KeyColour = 'green' | 'magenta'
 
-export function partPrompt(part: string, key: KeyColour): string {
+/**
+ * `part` may carry options after "?": `guide` (the last image marks the part: in colour inside a red outline, the
+ * rest greyed out) and `len=<jaw|neck|chest|waist|long>` (how long the illustration's hair is).
+ */
+export function partPrompt(spec: string, key: KeyColour): string {
+  const [part, opt = ''] = spec.split('?')
+  const o = new URLSearchParams(opt)
+  let p = partPromptBase(part, key)
+  if (o.has('guide'))
+    p +=
+      ' The last image is the same picture with the part to keep marked: it is shown in colour inside a red outline, and ' +
+      'everything greyed out is NOT part of it. Keep exactly that part (completed where something covered it), nothing else.'
+  const len = o.get('len')
+  if (len) {
+    const L: Record<string, string> = {
+      jaw: 'short: it ends at the jawline, no longer',
+      neck: 'it ends around the neck and the top of the shoulders, no longer',
+      chest: 'it reaches down to the chest, no longer',
+      waist: 'it reaches down to the waist',
+      long: 'it is very long, past the waist'
+    }
+    p += ` In the illustration the hair is ${L[len] ?? len}: draw it exactly that long.`
+  }
+  return p
+}
+
+function partPromptBase(part: string, key: KeyColour): string {
   const bg = key === 'green' ? 'solid flat pure green #00FF00' : 'solid flat pure magenta #FF00FF'
   const rules =
     'Rules: one finished illustration in the same art style (same line weight and line colour, same cel shading and highlights). ' +
@@ -99,7 +125,7 @@ export function partPrompt(part: string, key: KeyColour): string {
     }
     case 'upperBody':
       return (
-        'Edit this exact image: keep ONLY the neck and the upper body with the upper clothes at their whole length, down to ' +
+        'Edit this exact image: keep ONLY the neck (it must stay, from the collar up to the chin) and the upper body with the upper clothes at their whole length, down to ' +
         `their own hem (a jacket or hoodie that reaches the hips stays complete). Paint ${bg} over: the whole head (extend ` +
         'the neck a little above the chin instead, exactly as wide as the visible neck, with a rounded top), both arms and ' +
         'both hands with their sleeves from the shoulder seam down, and everything below the hem of the upper clothes (skirt, ' +

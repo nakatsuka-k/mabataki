@@ -325,6 +325,11 @@ export async function runPipeline(file: Blob, opts: RunOptions, cb: RunCallbacks
     // up to two rounds: image models now and then draw a whole different picture for a part
     for (let round = 0; round < 2; round++) {
       const q1 = quality(res.notes)
+      // parts with a guide (a piece that is missing although the whole drawing shows where it is) are drawn again too
+      for (const kind of Object.keys(res.guides ?? {})) {
+        const k = Object.keys(NAMES).find((x) => NAMES[x] === kind)
+        if (k && !(q1[k] < 0.8)) q1[k] = 0
+      }
       const bad = Object.keys(q1).filter((k) => NAMES[k] && q1[k] < 0.8)
       if (!bad.length) break
       cb.step('hairParts', 'running', `${bad.map((k) => label[k]).join('・')}を描き直し`)
@@ -333,7 +338,8 @@ export async function runPipeline(file: Blob, opts: RunOptions, cb: RunCallbacks
       await Promise.all(
         kinds.map(async (kind) => {
           try {
-            redo[kind] = await drawPart(gen(parts), kind)
+            const len = res.notes.find((x) => x.startsWith('hint:back:'))?.split(':')[2]
+            redo[kind] = await drawPart(gen(parts), kind, { guide: res.guides?.[kind], len })
           } catch {}
         })
       )
@@ -444,6 +450,7 @@ type BuildOut = {
   labels: Blob
   thumbnail: Blob
   source?: Blob
+  guides?: Record<string, Blob>
 }
 
 export function buildGen(g: Gen, onProgress?: (p: number) => void) {
@@ -472,20 +479,59 @@ export const frontPick = (notes: string[]) => notes.find((x) => x.startsWith('pi
 export const partQuality = (notes: string[]) =>
   Object.fromEntries(notes.filter((x) => x.startsWith('q:')).map((x) => [x.split(':')[1], Number(x.split(':')[2])]))
 
-/** Asks the image model for one part again. */
-export async function drawPart(g: Gen, kind: string) {
+/** The picture with one region marked for the image model: in colour inside a red outline, the rest greyed out. */
+async function guideImage(base: Blob, mask: Blob) {
+  const bb = await createImageBitmap(base)
+  const mb = await createImageBitmap(mask)
+  const w = bb.width
+  const h = bb.height
+  const c = new OffscreenCanvas(w, h)
+  const x = c.getContext('2d', { willReadFrequently: true })!
+  x.drawImage(mb, 0, 0, w, h)
+  const m = x.getImageData(0, 0, w, h).data
+  x.clearRect(0, 0, w, h)
+  x.fillStyle = '#fff'
+  x.fillRect(0, 0, w, h)
+  x.drawImage(bb, 0, 0, w, h)
+  const im = x.getImageData(0, 0, w, h)
+  const d = im.data
+  const on = (i: number) => m[i * 4 + 3] > 128
+  const t = Math.max(2, Math.round(w / 300))
+  for (let y = 0; y < h; y++)
+    for (let xx = 0; xx < w; xx++) {
+      const i = y * w + xx
+      const j = i * 4
+      if (on(i)) {
+        // outline: a marked pixel with an unmarked one nearby
+        let edge = false
+        for (let dy = -t; dy <= t && !edge; dy += t) for (let dx = -t; dx <= t && !edge; dx += t) {
+          const X = xx + dx
+          const Y = y + dy
+          if (X >= 0 && Y >= 0 && X < w && Y < h && !on(Y * w + X)) edge = true
+        }
+        if (edge) (d[j] = 255), (d[j + 1] = 0), (d[j + 2] = 0)
+      } else for (let k = 0; k < 3; k++) d[j + k] = Math.round(d[j + k] * 0.3 + 205 * 0.7)
+    }
+  x.putImageData(im, 0, 0)
+  bb.close()
+  mb.close()
+  return blobToB64(await c.convertToBlob({ type: 'image/png' }))
+}
+
+/** Asks the image model for one part again (with where it is marked, or how long the hair is, when known). */
+export async function drawPart(g: Gen, kind: string, help?: { guide?: Blob; len?: string }) {
   const ai = await blobToB64(g.blobs.ai ?? g.blobs.original)
   const nohair = g.blobs.nohair ? await blobToB64(g.blobs.nohair) : ai
-  const r = await withRetry(() =>
-    window.mb.ai.edit(
-      ['body', 'bodyNoArms', 'upperBody', 'lowerBody', 'armL', 'armR'].includes(kind) ? nohair : ai,
-      'image/png',
-      `part:${kind === 'hairFrontAlt' ? 'hairFrontKeep' : kind}`,
-      g.key,
-      g.aspect,
-      ['hairFront', 'hairBack'].includes(kind) ? [nohair] : undefined
-    )
-  )
+  const onBody = ['body', 'bodyNoArms', 'upperBody', 'lowerBody', 'armL', 'armR'].includes(kind)
+  const extra = ['hairFront', 'hairBack'].includes(kind) ? [nohair] : []
+  const opt = new URLSearchParams()
+  if (help?.guide) {
+    extra.push(await guideImage(g.blobs[onBody ? 'nohair' : 'ai'] ?? g.blobs.original, help.guide))
+    opt.set('guide', '1')
+  }
+  if (help?.len && kind === 'hairBack') opt.set('len', help.len)
+  const spec = `${kind === 'hairFrontAlt' ? 'hairFrontKeep' : kind}${opt.size ? `?${opt}` : ''}`
+  const r = await withRetry(() => window.mb.ai.edit(onBody ? nohair : ai, 'image/png', `part:${spec}`, g.key, g.aspect, extra.length ? extra : undefined))
   return b64ToBlob(r.data, r.mime)
 }
 

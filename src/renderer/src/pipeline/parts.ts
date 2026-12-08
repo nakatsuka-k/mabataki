@@ -809,6 +809,8 @@ export async function buildFromParts(input: PartsInput, progress: Progress = () 
   if (back) toneHair(back, 'back', notes)
   // ---- one complete drawing per layer: the bangs and each side lock as drawn, never cut out of one another ----
   let locksDrawn: { img: Img; kind: 'bangs' | 'side'; side?: 'L' | 'R' }[] | null = null
+  let F: Img | null = null
+  const lockOk = { bangs: false, sideL: false, sideR: false }
   if (input.hairBangs) {
     const inHair = hairO ? dilate(hairO, w, h, Math.max(6, Math.round(w * 0.012))) : null
     const reg = (src: Img, name: string) => {
@@ -828,7 +830,6 @@ export async function buildFromParts(input: PartsInput, progress: Progress = () 
       return img
     }
     // the whole front hair in one drawing: what the pieces are checked against, and the fallback (still uncut)
-    let F: Img | null = null
     if (input.hairFront) {
       F = registerPart(O, input.hairFront, input.key, refO, hairWhere(false), notes, 'front', true)
       if (inHair) dropOutside(F, inHair, 0.5)
@@ -836,6 +837,7 @@ export async function buildFromParts(input: PartsInput, progress: Progress = () 
     }
     const bangs = reg(input.hairBangs, 'bangs')
     if (bangs) {
+      lockOk.bangs = true
       locksDrawn = [{ img: bangs, kind: 'bangs' }]
       for (const [src, sd] of [
         [input.hairSideL, 'L'],
@@ -848,6 +850,7 @@ export async function buildFromParts(input: PartsInput, progress: Progress = () 
         const bb = bbox(alphaMask(im, 128), w, h)
         if (!bb || (sd === 'L' ? bb.x + bb.w / 2 > faceCx - faceW * 0.15 : bb.x + bb.w / 2 < faceCx + faceW * 0.15)) continue
         locksDrawn.push({ img: im, kind: 'side', side: sd })
+        lockOk[`side${sd}`] = true
       }
       // a side lock the bangs drawing already holds would be there twice
       const bm = alphaMask(bangs, 128)
@@ -1214,6 +1217,9 @@ export async function buildFromParts(input: PartsInput, progress: Progress = () 
    * The body from one complete drawing per layer (upper body, lower body, each arm): nothing is cut. Used when the
    * pieces fit together into the body the illustration shows; otherwise null.
    */
+  const armOk = { L: false, R: false }
+  let armsInUpper = false
+  let Ukept: Img | null = null
   const wholeBody = (): BuiltLayer[] | null => {
     if (!input.upperBody || !input.lowerBody || !B) return null
     const allow = dilate(Nm, w, h, 4)
@@ -1230,6 +1236,7 @@ export async function buildFromParts(input: PartsInput, progress: Progress = () 
       return k / a >= 0.9 ? img : null
     }
     const U = reg(input.upperBody, 'upper')
+    Ukept = U
     const Lo = reg(input.lowerBody, 'lower')
     if (!U || !Lo) return (notes.push('whole-body-skip:fit'), null)
     // no head on the upper body (the neck stays a narrow column)
@@ -1279,6 +1286,7 @@ export async function buildFromParts(input: PartsInput, progress: Progress = () 
         continue
       }
       arms.push({ img: im, side: sd })
+      armOk[sd] = true
     }
     // an upper body drawn with its arms keeps them (no second copy as arm layers): told by the hand, which hangs
     // beside the hips where an armless upper body has nothing
@@ -1294,7 +1302,7 @@ export async function buildFromParts(input: PartsInput, progress: Progress = () 
         for (let i = 0; i < n; i++) if (m[i]) (aAll++, um[i] && oAll++)
         for (let y = Math.round(bb.y + bb.h * 0.8); y < bb.y + bb.h; y++)
           for (let x = bb.x; x < bb.x + bb.w; x++) if (m[y * w + x]) (a++, um[y * w + x] && o++)
-        if (o > a * 0.5 || oAll > aAll * 0.75) arms.splice(k, 1)
+        if (o > a * 0.5 || oAll > aAll * 0.75) (arms.splice(k, 1), (armsInUpper = true))
       }
     }
     // together they must make the body of the illustration (the regular body drawing): else the pieces are not used
@@ -2030,8 +2038,54 @@ export async function buildFromParts(input: PartsInput, progress: Progress = () 
     if (!H) continue
     for (let i = 0; i < n; i++) if (H.data[i * 4 + 3] >= 128 && labels[i] === L.none) labels[i] = L.hair
   }
+  // ---- guides for parts that failed: where they are, from the whole drawings that worked ----
+  const guides: Record<string, Uint8Array> = {}
+  if (complete && F) {
+    const fm = alphaMask(F, 128)
+    const sideM = (sd: 'L' | 'R') => {
+      const m = new Uint8Array(n)
+      const y0 = Math.round(eyeLine - lowerH * 0.3)
+      for (let i = y0 * w; i < n; i++) {
+        const x = i % w
+        if (fm[i] && (sd === 'L' ? x < faceCx - faceW * 0.42 : x > faceCx + faceW * 0.42)) m[i] = 1
+      }
+      return count(m) > n * 0.002 ? m : null
+    }
+    const sl = sideM('L')
+    const sr = sideM('R')
+    if (!lockOk.sideL && sl) guides.hairSideL = sl
+    if (!lockOk.sideR && sr) guides.hairSideR = sr
+    if (!lockOk.bangs) {
+      const m = fm.slice()
+      for (const sm of [sl, sr]) if (sm) for (let i = 0; i < n; i++) if (sm[i]) m[i] = 0
+      guides.hairBangs = m
+    }
+  }
+  if (complete && B && Ukept && !armsInUpper) {
+    // arms: the regular body where the armless upper body has nothing, on each side
+    const bm = alphaMask(B, 128)
+    const um = dilate(alphaMask(Ukept, 128), w, h, 2)
+    const d = new Uint8Array(n)
+    for (let i = 0; i < n; i++) d[i] = bm[i] && !um[i] && i / w > chinY ? 1 : 0
+    const r = Math.max(2, Math.round(faceW * 0.02))
+    const op = dilate(erode(d, w, h, r), w, h, r + 2)
+    for (const sd of ['L', 'R'] as const) {
+      if (armOk[sd]) continue
+      const m = new Uint8Array(n)
+      for (let i = 0; i < n; i++) if (op[i] && bm[i] && ((i % w) < faceCx) === (sd === 'L')) m[i] = 1
+      if (count(m) > n * 0.004) guides[`arm${sd}`] = m
+    }
+  }
+  // how long the hair of the illustration is, told to the image model when the back hair is drawn again
+  if (hairO) {
+    const bb = bbox(hairO, w, h)
+    if (bb) {
+      const r = (bb.y + bb.h - chinY) / lowerH
+      notes.push(`hint:back:${r < 0.5 ? 'jaw' : r < 1.6 ? 'neck' : r < 3.5 ? 'chest' : r < 6 ? 'waist' : 'long'}`)
+    }
+  }
   progress('done', 1)
-  return { width: w, height: h, layers: out, rig, labels, character: composite(w, h, out), notes }
+  return { width: w, height: h, layers: out, rig, labels, character: composite(w, h, out), notes, guides }
 }
 
 /** The hairless image is the source for expressions added later (they must match the face layer). */

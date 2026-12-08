@@ -78,7 +78,18 @@ self.onmessage = async (e: MessageEvent<WorkerRequest>) => {
           layers,
           labels: await labelsToPng(r.labels, r.width, r.height),
           thumbnail: await thumb(r.character),
-          source
+          source,
+          guides: r.guides
+            ? Object.fromEntries(
+                await Promise.all(
+                  Object.entries(r.guides).map(async ([k, m]) => {
+                    const img = { w: r.width, h: r.height, data: new Uint8ClampedArray(r.width * r.height * 4) }
+                    for (let i = 0; i < m.length; i++) if (m[i]) img.data.set([255, 255, 255, 255], i * 4)
+                    return [k, await encodePng(img)] as const
+                  })
+                )
+              )
+            : undefined
         }
       })
     } else if (req.type === 'expression') {

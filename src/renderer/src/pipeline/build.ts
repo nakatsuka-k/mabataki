@@ -93,6 +93,8 @@ export interface BuildResult {
   labels: Uint8Array
   character: Img
   notes: string[]
+  /** Where a part that failed should be (white = the part): shown to the image model when it is drawn again. */
+  guides?: Record<string, Uint8Array>
 }
 
 type Progress = (stage: string, p: number) => void
