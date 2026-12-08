@@ -397,6 +397,22 @@ export async function runPipeline(file: Blob, opts: RunOptions, cb: RunCallbacks
       cb.step('hairParts', 'done', `${bad.map((k) => label[k]).join('・')}を描き直しました`)
     }
   }
+  // the upper body came back with its arms although both arms were drawn on their own: their place is painted over
+  // in a flat colour and filled in with the clothes behind them; kept when it gives the arms their own layers
+  if (usingParts && res.guides?.torsoFill && parts.upperBody) {
+    cb.step('build', 'running', '腕の後ろの服を描き足し')
+    try {
+      const marked = await markArea(parts.upperBody, res.guides.torsoFill, prep.key)
+      const r = await withRetry(() => mb.ai.edit(marked, 'image/png', 'part:torsoFill', prep.key, prep.aspect))
+      const filled = b64ToBlob(r.data, r.mime)
+      const res2 = await build({ ...parts, upperBody: filled })
+      const armsN = (x: BuildOut) => x.layers.filter((l) => l.meta.role === 'arm').length
+      if (armsN(res2) > armsN(res)) {
+        parts.upperBody = filled
+        res = res2
+      }
+    } catch {}
+  }
   cb.step('build', 'done', `${res.layers.length} レイヤー`)
 
   // source.png is what later expressions are drawn from: with drawn parts that is the hairless character
@@ -582,6 +598,25 @@ async function uncrop(blob: Blob, b: Box, W: number, H: number, key: 'green' | '
   x.drawImage(bmp, b.x, b.y, b.w, b.h)
   bmp.close()
   return c.convertToBlob({ type: 'image/png' })
+}
+
+/** The picture with a region painted flat in the colour opposite to the key (the area to fill in). */
+async function markArea(pic: Blob, mask: Blob, key: 'green' | 'magenta') {
+  const bmp = await createImageBitmap(pic)
+  const mb2 = await createImageBitmap(mask)
+  const c = new OffscreenCanvas(bmp.width, bmp.height)
+  const x = c.getContext('2d', { willReadFrequently: true })!
+  x.drawImage(mb2, 0, 0, bmp.width, bmp.height)
+  const m = x.getImageData(0, 0, bmp.width, bmp.height).data
+  x.clearRect(0, 0, bmp.width, bmp.height)
+  x.drawImage(bmp, 0, 0)
+  const im = x.getImageData(0, 0, bmp.width, bmp.height)
+  const col = key === 'green' ? [255, 0, 255] : [0, 255, 0]
+  for (let i = 0; i < im.data.length; i += 4) if (m[i + 3] > 128) (im.data[i] = col[0]), (im.data[i + 1] = col[1]), (im.data[i + 2] = col[2])
+  x.putImageData(im, 0, 0)
+  bmp.close()
+  mb2.close()
+  return blobToB64(await c.convertToBlob({ type: 'image/png' }))
 }
 
 /** Share of the figure the part map paints as hair (magenta). */

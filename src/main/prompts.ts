@@ -160,6 +160,18 @@ function partPromptBase(part: string, key: KeyColour): string {
         'or the tail, complete it underneath in the same style, so each is one whole piece with its full outline, reaching ' +
         `to where it grows from the back. If the character has no wings and no tail, paint the whole image ${bg}.`
       )
+    case 'torsoFill': {
+      // the arms are drawn on their own; the upper body came back with them: their place is marked in a flat colour
+      // and filled in (filling a marked area works where "remove the arms" does not)
+      const mark = key === 'green' ? 'pure magenta #FF00FF' : 'pure green #00FF00'
+      return (
+        `This is an upper body on a ${bg} background. The areas painted flat ${mark} are where the arms were. Repaint ` +
+        `every ${mark} area: inside the outline of the torso, draw the clothes that are behind the arms, continuing the ` +
+        'surrounding clothes, folds, buttons and hems with the same detail, lines and shading; outside the torso (where ' +
+        `the arm stuck out past the body), paint ${bg}. Each shoulder ends in a natural rounded line at the sleeve seam. ` +
+        `No ${mark} may remain, no arms, no hands, no sleeves. Everything else stays exactly as it is, same position and size.`
+      )
+    }
     case 'neck':
       // the upper body is often drawn without its neck: the neck as its own small layer (under the head and collar)
       return (

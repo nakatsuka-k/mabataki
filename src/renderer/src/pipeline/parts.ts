@@ -1344,6 +1344,8 @@ export async function buildFromParts(input: PartsInput, progress: Progress = () 
   const armOk = { L: false, R: false }
   let neckImg: Img | null = null
   let armsInUpper = false
+  // the good arm drawings whose arm the upper body also carries: where they are, for filling the upper body in
+  const armsInUpperM: Mask[] = []
   let Ukept: Img | null = null
   const LOOK_DIFF = 0.3
   const wholeBody = (): BuiltLayer[] | null => {
@@ -1447,7 +1449,12 @@ export async function buildFromParts(input: PartsInput, progress: Progress = () 
         for (let i = 0; i < n; i++) if (m[i]) (aAll++, um[i] && oAll++)
         for (let y = Math.round(bb.y + bb.h * 0.8); y < bb.y + bb.h; y++)
           for (let x = bb.x; x < bb.x + bb.w; x++) if (m[y * w + x]) (a++, um[y * w + x] && o++)
-        if (o > a * 0.5 || oAll > aAll * 0.75) (arms.splice(k, 1), (armsInUpper = true), notes.push('arms-in-upper'))
+        if (o > a * 0.5 || oAll > aAll * 0.75) {
+          armsInUpperM.push(m)
+          arms.splice(k, 1)
+          armsInUpper = true
+          notes.push('arms-in-upper')
+        }
       }
     }
     // together they must make the body of the illustration (the regular body drawing): else the pieces are not used
@@ -2319,6 +2326,12 @@ export async function buildFromParts(input: PartsInput, progress: Progress = () 
       for (const sm of [sl, sr]) if (sm) for (let i = 0; i < n; i++) if (sm[i]) m[i] = 0
       guides.hairBangs = m
     }
+  }
+  // both arms drawn well, but the upper body came with its arms: their place, to be filled in on the upper body
+  if (complete && armsInUpperM.length === 2) {
+    const m = new Uint8Array(n)
+    for (const a of armsInUpperM) for (let i = 0; i < n; i++) if (a[i]) m[i] = 1
+    guides.torsoFill = dilate(m, w, h, Math.max(4, Math.round(w * 0.007)))
   }
   if (complete && B && Ukept && !armsInUpper) {
     // arms: the regular body where the armless upper body has nothing, on each side
