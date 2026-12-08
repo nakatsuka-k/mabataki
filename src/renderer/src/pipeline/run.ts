@@ -213,7 +213,21 @@ export async function runPipeline(file: Blob, opts: RunOptions, cb: RunCallbacks
   const exprBlobs: { name: string; blob: Blob }[] = []
   // drawn parts: the hairless character first, everything else is drawn from it
   let editSrc = aiB64
+  // the illustration's part map first: a character with no hair at all (an animal mascot, a robot) is not drawn
+  // "without hair" (the image model shaves it bald and invents a wig); it is built from the illustration itself
+  let pmFirst: Blob | null = null
+  let hairless = false
   if (opts.useImageAI && opts.parts) {
+    try {
+      const r = await withRetry(() => mb.ai.edit(aiB64, 'image/png', 'partmap', undefined, prep.aspect))
+      pmFirst = b64ToBlob(r.data, r.mime)
+      hairless = (await hairShare(pmFirst)) < 0.01
+    } catch {}
+  }
+  if (opts.useImageAI && opts.parts && hairless) {
+    cb.step('nohair', 'skipped', '髪のないキャラなので元の絵から作ります')
+    cb.step('hairParts', 'skipped')
+  } else if (opts.useImageAI && opts.parts) {
     cb.step('nohair', 'running')
     try {
       const r = await withRetry(() => mb.ai.edit(aiB64, 'image/png', 'part:nohair', prep.key, prep.aspect))
@@ -250,13 +264,16 @@ export async function runPipeline(file: Blob, opts: RunOptions, cb: RunCallbacks
       { id: 'hairParts', kind: 'part:body', expr: prep.key, src: editSrc },
       // head wear on its own: asked as an edit of the illustration (keep it, paint the rest)
       { id: 'hairParts', kind: 'part:accessories', expr: prep.key, src: aiB64 },
-      // where the illustration really has hair (drawn hair is kept inside it)
-      { id: 'hairParts', kind: 'partmapOrig', src: aiB64 }
+      // wings and tail on their own (an empty picture when the character has none)
+      { id: 'hairParts', kind: 'part:wingsTail', expr: prep.key, src: aiB64 },
     )
+    // where the illustration really has hair (drawn hair is kept inside it): drawn above already
+    if (pmFirst) parts.partmapOrig = pmFirst
+    else imageJobs.push({ id: 'hairParts', kind: 'partmapOrig', src: aiB64 })
   }
   if (opts.useImageAI) {
     imageJobs.push(
-      { id: 'partmap', kind: 'partmap', src: editSrc },
+      ...(hairless && pmFirst ? [] : [{ id: 'partmap' as StepId, kind: 'partmap', src: editSrc }]),
       { id: 'eyesClosed', kind: 'eyesClosed', src: editSrc },
       { id: 'eyesEmpty', kind: 'eyesEmpty', src: editSrc },
       { id: 'mouthOpen', kind: 'mouthOpen', src: editSrc }
@@ -280,7 +297,10 @@ export async function runPipeline(file: Blob, opts: RunOptions, cb: RunCallbacks
   imageJobs.sort((a, b) => (a.kind === 'partmapOrig' ? -1 : b.kind === 'partmapOrig' ? 1 : 0))
   let pmReady: (b: Blob | null) => void = () => {}
   const pmBlob = new Promise<Blob | null>((r) => (pmReady = r))
-  if (!imageJobs.some((j) => j.kind === 'partmapOrig')) pmReady(null)
+  if (pmFirst) pmReady(pmFirst)
+  else if (!imageJobs.some((j) => j.kind === 'partmapOrig')) pmReady(null)
+  if (hairless && pmFirst) variants.partmap = pmFirst
+  const headCrop = pmFirst && !hairless ? await headBox(pmFirst, prep.width, prep.height) : null
   const queue = [...imageJobs]
   const worker = async () => {
     while (queue.length) {
@@ -292,8 +312,13 @@ export async function runPipeline(file: Blob, opts: RunOptions, cb: RunCallbacks
       const c = counters[job.id]!
       if (c.done === 0) cb.step(job.id, 'running', c.total > 1 ? `0/${c.total}` : job.id === 'expressions' ? job.expr : undefined)
       try {
-        const r = await withRetry(() => mb.ai.edit(job.src, 'image/png', job.kind === 'partmapOrig' ? 'partmap' : job.kind === 'part:hairFrontAlt' ? 'part:hairFrontKeep' : job.kind, job.expr, prep.aspect, job.extra))
-        const blob = b64ToBlob(r.data, r.mime)
+        // a small head (a full figure): hair and head wear are drawn from a picture of the head alone and put back,
+        // else the image model blows the hair up to fill the picture (blurry when shrunk back, stray copies of the head)
+        const crop = headCrop && HEAD_PARTS.has(job.kind.split('?')[0]) ? headCrop : null
+        const src = crop ? await cropB64(job.src, crop, prep.width, prep.height) : job.src
+        const extra = crop && job.extra ? await Promise.all(job.extra.map((e) => cropB64(e, crop, prep.width, prep.height))) : job.extra
+        const r = await withRetry(() => mb.ai.edit(src, 'image/png', job.kind === 'partmapOrig' ? 'partmap' : job.kind === 'part:hairFrontAlt' ? 'part:hairFrontKeep' : job.kind, job.expr, prep.aspect, extra))
+        const blob = crop ? await uncrop(b64ToBlob(r.data, r.mime), crop, prep.width, prep.height, prep.key) : b64ToBlob(r.data, r.mime)
         if (job.id === 'expressions') exprBlobs.push({ name: job.expr!, blob })
         else if (job.kind.startsWith('part:')) parts[job.kind.slice(5).split('?')[0]] = blob
         else if (job.kind === 'partmapOrig') (parts.partmapOrig = blob), pmReady(blob)
@@ -351,7 +376,7 @@ export async function runPipeline(file: Blob, opts: RunOptions, cb: RunCallbacks
         kinds.map(async (kind) => {
           try {
             const len = res.notes.find((x) => x.startsWith('hint:back:'))?.split(':')[2]
-            redo[kind] = await drawPart(gen(parts), kind, { guide: res.guides?.[kind], len })
+            redo[kind] = await drawPart(gen(parts), kind, { guide: res.guides?.[kind], len, crop: headCrop })
           } catch {}
         })
       )
@@ -389,7 +414,8 @@ export async function runPipeline(file: Blob, opts: RunOptions, cb: RunCallbacks
     width: res.width,
     height: res.height,
     layers,
-    rig: res.rig,
+    // (a hairless character built from the illustration still moves its body as rigid parts, never bent)
+    rig: hairless ? { ...res.rig, rigid: true } : res.rig,
     expressions: exprBlobs.map((e, i) => ({ name: exprLabel(e.name), key: String(i + 1) })),
     images,
     createdAt: now,
@@ -479,7 +505,7 @@ export function buildGen(g: Gen, onProgress?: (p: number) => void) {
       expressions: g.expressions,
       analysis: g.analysis,
       parts: B.nohair
-        ? { key: g.key, nohair: B.nohair, hairFront: B.hairFront, hairBack: B.hairBack, body: B.body, bodyNoArms: B.bodyNoArms, hairBangs: B.hairBangs, hairSideL: B.hairSideL, hairSideR: B.hairSideR, upperBody: B.upperBody, lowerBody: B.lowerBody, neck: B.neck, armL: B.armL, armR: B.armR, partmapOrig: B.partmapOrig, accessories: B.accessories, hairFrontAlt: B.hairFrontAlt }
+        ? { key: g.key, nohair: B.nohair, hairFront: B.hairFront, hairBack: B.hairBack, body: B.body, bodyNoArms: B.bodyNoArms, hairBangs: B.hairBangs, hairSideL: B.hairSideL, hairSideR: B.hairSideR, upperBody: B.upperBody, lowerBody: B.lowerBody, neck: B.neck, wingsTail: B.wingsTail, armL: B.armL, armR: B.armR, partmapOrig: B.partmapOrig, accessories: B.accessories, hairFrontAlt: B.hairFrontAlt }
         : undefined
     },
     (_s, p) => onProgress?.(p)
@@ -490,6 +516,93 @@ export const frontPick = (notes: string[]) => notes.find((x) => x.startsWith('pi
 
 export const partQuality = (notes: string[]) =>
   Object.fromEntries(notes.filter((x) => x.startsWith('q:')).map((x) => [x.split(':')[1], Number(x.split(':')[2])]))
+
+const HEAD_PARTS = new Set(['part:hairBangs', 'part:hairSideL', 'part:hairSideR', 'part:hairFront', 'part:accessories'])
+type Box = { x: number; y: number; w: number; h: number }
+
+/** Around the hair, face and head wear, in the picture's own aspect; null when the head is big in the picture anyway. */
+async function headBox(pm: Blob, W: number, H: number): Promise<Box | null> {
+  const bmp = await createImageBitmap(pm)
+  const c = new OffscreenCanvas(W, H)
+  const x = c.getContext('2d', { willReadFrequently: true })!
+  x.drawImage(bmp, 0, 0, W, H)
+  bmp.close()
+  const d = x.getImageData(0, 0, W, H).data
+  let x0 = W
+  let y0 = H
+  let x1 = -1
+  let y1 = -1
+  for (let y = 0; y < H; y += 2)
+    for (let xx = 0; xx < W; xx += 2) {
+      const j = (y * W + xx) * 4
+      const [r, g, b] = [d[j], d[j + 1], d[j + 2]]
+      const hair = r > 180 && b > 180 && g < 90
+      const face = g > 180 && r < 90 && b < 90
+      const acc = r > 100 && r < 170 && b > 180 && g < 60
+      if (!(hair || face || acc)) continue
+      if (xx < x0) x0 = xx
+      if (xx > x1) x1 = xx
+      if (y < y0) y0 = y
+      if (y > y1) y1 = y
+    }
+  if (x1 < 0) return null
+  let bw = (x1 - x0) * 1.24
+  let bh = (y1 - y0) * 1.24
+  const ar = W / H
+  if (bw / bh > ar) bh = bw / ar
+  else bw = bh * ar
+  bw = Math.min(W, bw)
+  bh = Math.min(H, bh)
+  if ((bw * bh) / (W * H) > 0.35) return null
+  const cx = (x0 + x1) / 2
+  const cy = (y0 + y1) / 2
+  return { x: Math.round(Math.max(0, Math.min(W - bw, cx - bw / 2))), y: Math.round(Math.max(0, Math.min(H - bh, cy - bh / 2))), w: Math.round(bw), h: Math.round(bh) }
+}
+
+async function cropB64(b64: string, b: Box, W: number, H: number) {
+  const bmp = await createImageBitmap(b64ToBlob(b64, 'image/png'))
+  const c = new OffscreenCanvas(W, H)
+  const x = c.getContext('2d')!
+  x.imageSmoothingQuality = 'high'
+  const sx = bmp.width / W
+  const sy = bmp.height / H
+  x.drawImage(bmp, b.x * sx, b.y * sy, b.w * sx, b.h * sy, 0, 0, W, H)
+  bmp.close()
+  return blobToB64(await c.convertToBlob({ type: 'image/png' }))
+}
+
+async function uncrop(blob: Blob, b: Box, W: number, H: number, key: 'green' | 'magenta') {
+  const bmp = await createImageBitmap(blob)
+  const c = new OffscreenCanvas(W, H)
+  const x = c.getContext('2d')!
+  x.fillStyle = key === 'green' ? '#00ff00' : '#ff00ff'
+  x.fillRect(0, 0, W, H)
+  x.imageSmoothingQuality = 'high'
+  x.drawImage(bmp, b.x, b.y, b.w, b.h)
+  bmp.close()
+  return c.convertToBlob({ type: 'image/png' })
+}
+
+/** Share of the figure the part map paints as hair (magenta). */
+async function hairShare(pm: Blob) {
+  const bmp = await createImageBitmap(pm)
+  const w = 160
+  const h = Math.round((bmp.height / bmp.width) * w)
+  const c = new OffscreenCanvas(w, h)
+  const x = c.getContext('2d', { willReadFrequently: true })!
+  x.drawImage(bmp, 0, 0, w, h)
+  bmp.close()
+  const d = x.getImageData(0, 0, w, h).data
+  let hair = 0
+  let fig = 0
+  for (let i = 0; i < d.length; i += 4) {
+    const [r, g, b] = [d[i], d[i + 1], d[i + 2]]
+    if (Math.abs(r - 128) < 30 && Math.abs(g - 128) < 30 && Math.abs(b - 128) < 30) continue
+    fig++
+    if (r > 180 && b > 180 && g < 90) hair++
+  }
+  return fig ? hair / fig : 0
+}
 
 /** How far the illustration's hair reaches, read off its part map (hair magenta, face green). */
 async function hairLength(pm: Blob | null) {
@@ -566,7 +679,7 @@ async function guideImage(base: Blob, mask: Blob) {
 }
 
 /** Asks the image model for one part again (with where it is marked, or how long the hair is, when known). */
-export async function drawPart(g: Gen, kind: string, help?: { guide?: Blob; len?: string }) {
+export async function drawPart(g: Gen, kind: string, help?: { guide?: Blob; len?: string; crop?: Box | null }) {
   const ai = await blobToB64(g.blobs.ai ?? g.blobs.original)
   const nohair = g.blobs.nohair ? await blobToB64(g.blobs.nohair) : ai
   const onBody = ['body', 'bodyNoArms', 'upperBody', 'lowerBody', 'neck', 'armL', 'armR'].includes(kind)
@@ -578,6 +691,16 @@ export async function drawPart(g: Gen, kind: string, help?: { guide?: Blob; len?
   }
   if (help?.len && kind === 'hairBack') opt.set('len', help.len)
   const spec = `${kind === 'hairFrontAlt' ? 'hairFrontKeep' : kind}${opt.size ? `?${opt}` : ''}`
+  const crop = help?.crop && HEAD_PARTS.has(`part:${kind}`) ? help.crop : null
+  if (crop) {
+    const bmp = await createImageBitmap(g.blobs.ai ?? g.blobs.original)
+    const [W, H] = [bmp.width, bmp.height]
+    bmp.close()
+    const src = await cropB64(onBody ? nohair : ai, crop, W, H)
+    const ex = await Promise.all(extra.map((e) => cropB64(e, crop, W, H)))
+    const r = await withRetry(() => window.mb.ai.edit(src, 'image/png', `part:${spec}`, g.key, g.aspect, ex.length ? ex : undefined))
+    return uncrop(b64ToBlob(r.data, r.mime), crop, W, H, g.key)
+  }
   const r = await withRetry(() => window.mb.ai.edit(onBody ? nohair : ai, 'image/png', `part:${spec}`, g.key, g.aspect, extra.length ? extra : undefined))
   return b64ToBlob(r.data, r.mime)
 }

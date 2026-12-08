@@ -11,6 +11,8 @@ const ROLE_LABEL: Record<LayerRole, string> = {
   body: '体',
   legs: '下半身',
   arm: '腕',
+  wing: '翼',
+  tail: 'しっぽ',
   hairBack: '後ろ髪',
   hairAcc: '頭の飾り',
   face: '顔',
@@ -176,7 +178,7 @@ const GROUPS: { id: string; label: string; icon: string; roles: LayerRole[] }[] 
   { id: 'hair', label: '髪', icon: 'hair', roles: ['hairFront', 'hairAcc', 'hairBack'] },
   { id: 'face', label: '顔', icon: 'face', roles: ['face', 'eye', 'eyeClosed', 'eyeMask', 'iris', 'mouth', 'mouthHalf', 'mouthOpen'] },
   { id: 'expr', label: '表情', icon: 'smile', roles: ['expression'] },
-  { id: 'body', label: '体', icon: 'shirt', roles: ['arm', 'body', 'legs', 'extra'] }
+  { id: 'body', label: '体', icon: 'shirt', roles: ['arm', 'body', 'legs', 'wing', 'tail', 'extra'] }
 ]
 
 export function LayersPanel() {

@@ -81,7 +81,7 @@ export default function Create() {
   const [rightsOk, setRightsOk] = useState(!!useApp.getState().settings?.rightsOk)
   const hasAnalysisKey = !!keys?.anthropic.set || !!keys?.gemini.set
   const hasImageKey = !!keys?.gemini.set || !!keys?.openai.set
-  const imageCalls = useImageAI ? 4 + (parts ? 13 : 0) + (mouthHalf ? 1 : 0) + exprs.length : 0
+  const imageCalls = useImageAI ? 4 + (parts ? 14 : 0) + (mouthHalf ? 1 : 0) + exprs.length : 0
 
   const start = async () => {
     if (!createFile || started.current) return

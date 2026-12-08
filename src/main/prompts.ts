@@ -112,7 +112,8 @@ function partPromptBase(part: string, key: KeyColour): string {
     case 'body':
       return (
         'The image is a character with no hair. Keep ONLY the neck and everything below it: neck, shoulders, body, clothes, arms, ' +
-        'hands. Remove the whole head (face, chin, ears, bald head) and paint background where it was. Extend the neck upward where ' +
+        'hands. Remove the whole head (face, chin, ears, bald head) and paint background where it was; also remove wings and a tail ' +
+        'if there are any, drawing the body and clothes behind them. Extend the neck upward where ' +
         'the chin was hiding it, a little above the chin: continue both neck outlines straight up, exactly as wide as the visible neck ' +
         '(a narrow cylinder, not a head shape), with the same skin colour and shading, and close the top with a rounded end. Keep the ' +
         'collar complete. Everything ' +
@@ -142,12 +143,22 @@ function partPromptBase(part: string, key: KeyColour): string {
     }
     case 'upperBody':
       return (
+        'Wings and a tail are not part of it (paint them background and draw the body and clothes behind them). ' +
         'Edit this exact image: keep ONLY the neck (it must stay, from the collar up to the chin) and the upper body with the upper clothes at their whole length, down to ' +
         `their own hem (a jacket or hoodie that reaches the hips stays complete). Paint ${bg} over: the whole head (extend ` +
         'the neck a little above the chin instead, exactly as wide as the visible neck, with a rounded top), both arms and ' +
         'both hands with their sleeves from the shoulder seam down, and everything below the hem of the upper clothes (skirt, ' +
         'trousers, legs, shoes) and the background. Where the arms or hands covered the torso, draw the clothes underneath ' +
         'with the same detail; each shoulder ends in a natural rounded line at the sleeve seam. Do not move or restyle anything kept.'
+      )
+    case 'wingsTail':
+      // wings and tails on their own layers (they swing): asked as an edit of the illustration
+      return (
+        'Edit this exact image: keep ONLY the wings and the tail of the character (also fins, or a second pair of wings), ' +
+        `exactly as they are, same position, size and colour. Paint everything else ${bg}: the hair, the head, the face, ` +
+        'the body, clothes, arms, legs, ribbons and the background. Where the body, the hair or an arm covered part of a wing ' +
+        'or the tail, complete it underneath in the same style, so each is one whole piece with its full outline, reaching ' +
+        `to where it grows from the back. If the character has no wings and no tail, paint the whole image ${bg}.`
       )
     case 'neck':
       // the upper body is often drawn without its neck: the neck as its own small layer (under the head and collar)
@@ -159,6 +170,7 @@ function partPromptBase(part: string, key: KeyColour): string {
       )
     case 'lowerBody':
       return (
+        'Wings and a tail are not part of it (paint them background and draw the body and clothes behind them). ' +
         'The image is a character with no hair. Keep ONLY the lower body: from the waist down (hips, skirt or trousers, legs, ' +
         'socks, shoes). Remove the head, the neck, the upper body above the waist and both arms and hands, and paint background ' +
         'there. Where the arms, the hands or the hem of the upper clothes covered the lower body, draw what is underneath. ' +

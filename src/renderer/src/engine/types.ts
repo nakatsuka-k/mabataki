@@ -8,6 +8,8 @@ export type LayerRole =
   | 'body' // torso, clothes, neck (and the arms when they are not their own layers)
   | 'legs' // full-body models: everything below the waist; stands on the floor
   | 'arm' // one arm (side L/R) or both arms in front of the body; swings from the shoulder
+  | 'wing' // a wing (side L/R): flaps about where it grows from the back
+  | 'tail' // a tail: sways about its root
   | 'hairBack' // all hair except bangs; sits in front of body, behind face
   | 'hairAcc' // ribbons / clips fastened to the back hair; drawn over it and swings with it
   | 'face' // face skin, ears, brows, nose, head accessories
@@ -77,6 +79,8 @@ export interface MbLayer {
   /** An arm hanging from the shoulder: swings there like a pendulum when the body moves. `swing: false` = arms held
    *  together in front of the body (hands clasped), which only follow the body. */
   arm?: { shoulder: Vec2; hand: Vec2; swing?: boolean; elbow?: Vec2; seg?: 'upper' | 'fore' }
+  /** A wing or a tail: turns rigidly about its root (where it grows from the body). */
+  swing?: { root: Vec2; kind: 'wing' | 'tail' }
   /** Optional hair physics (older models: chains deforming one big hair layer). */
   physics?: {
     chains: PhysicsChain[]

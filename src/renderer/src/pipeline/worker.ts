@@ -13,7 +13,7 @@ export type WorkerRequest =
       eyesEmpty?: Blob
       expressions: { name: string; blob: Blob }[]
       analysis?: Analysis
-      parts?: { key: 'green' | 'magenta'; nohair: Blob; hairFront?: Blob; hairBack?: Blob; body?: Blob; bodyNoArms?: Blob; hairBangs?: Blob; hairSideL?: Blob; hairSideR?: Blob; upperBody?: Blob; lowerBody?: Blob; neck?: Blob; armL?: Blob; armR?: Blob; partmapOrig?: Blob; accessories?: Blob; hairFrontAlt?: Blob }
+      parts?: { key: 'green' | 'magenta'; nohair: Blob; hairFront?: Blob; hairBack?: Blob; body?: Blob; bodyNoArms?: Blob; hairBangs?: Blob; hairSideL?: Blob; hairSideR?: Blob; upperBody?: Blob; lowerBody?: Blob; neck?: Blob; wingsTail?: Blob; armL?: Blob; armR?: Blob; partmapOrig?: Blob; accessories?: Blob; hairFrontAlt?: Blob }
     }
   | {
       type: 'expression'
@@ -63,7 +63,7 @@ self.onmessage = async (e: MessageEvent<WorkerRequest>) => {
       let r
       if (req.parts) {
         const P = req.parts
-        const input = { ...base, key: P.key, nohair: (await dec(P.nohair))!, hairFront: await dec(P.hairFront), hairBack: await dec(P.hairBack), body: await dec(P.body), bodyNoArms: await dec(P.bodyNoArms), hairBangs: await dec(P.hairBangs), hairSideL: await dec(P.hairSideL), hairSideR: await dec(P.hairSideR), upperBody: await dec(P.upperBody), lowerBody: await dec(P.lowerBody), neck: await dec(P.neck), armL: await dec(P.armL), armR: await dec(P.armR), partmapOrig: await dec(P.partmapOrig), accessories: await dec(P.accessories), hairFrontAlt: await dec(P.hairFrontAlt) }
+        const input = { ...base, key: P.key, nohair: (await dec(P.nohair))!, hairFront: await dec(P.hairFront), hairBack: await dec(P.hairBack), body: await dec(P.body), bodyNoArms: await dec(P.bodyNoArms), hairBangs: await dec(P.hairBangs), hairSideL: await dec(P.hairSideL), hairSideR: await dec(P.hairSideR), upperBody: await dec(P.upperBody), lowerBody: await dec(P.lowerBody), neck: await dec(P.neck), wingsTail: await dec(P.wingsTail), armL: await dec(P.armL), armR: await dec(P.armR), partmapOrig: await dec(P.partmapOrig), accessories: await dec(P.accessories), hairFrontAlt: await dec(P.hairFrontAlt) }
         r = await buildFromParts(input, progress)
         source = await encodePng(partsSource(input))
       } else r = await buildModel(base, progress)

@@ -386,5 +386,9 @@
  "PSDに同じ名前のレイヤーがありませんでした": "No layers with matching names in the PSD",
  "TPL:PSDを読み込めませんでした：{}": "Could not read the PSD: {}",
  "自分の絵か、使う許可をもらった絵です": "This is my own art, or I have permission to use it",
- "AIを使う時、絵は選んだAIサービス（Anthropic・Google・OpenAI）に送られます。人の絵は、描いた人の許可なく使わないでください": "When AI is used, the picture is sent to the chosen AI service (Anthropic, Google, OpenAI). Do not use other people’s art without their permission."
+ "AIを使う時、絵は選んだAIサービス（Anthropic・Google・OpenAI）に送られます。人の絵は、描いた人の許可なく使わないでください": "When AI is used, the picture is sent to the chosen AI service (Anthropic, Google, OpenAI). Do not use other people’s art without their permission.",
+ "翼": "Wing",
+ "しっぽ": "Tail",
+ "翼（左）": "Wing (L)",
+ "翼（右）": "Wing (R)"
 }

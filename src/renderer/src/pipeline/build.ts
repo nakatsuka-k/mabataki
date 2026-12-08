@@ -979,7 +979,11 @@ export async function buildModel(input: BuildInput, progress: Progress = () => {
   const hairBottom = hairBB ? hairBB.y + hairBB.h : chinY
   const hairLen = Math.max(lowerH, hairBottom - eyeLine)
   const bc = chainsFor(hairBack, eyeLine)
-  push('後ろ髪', 'hairBack', 'head', backImg, tierAlpha(backLayerMask), -0.3, {
+  // a character with no hair (an animal mascot): what is here is the back of the head and its ears, which move with
+  // the face (with a back-hair parallax and sway they would come apart from it as a second outline)
+  const noHair = count(hair) < n * 0.002
+  if (noHair) push('頭の後ろ', 'extra', 'head', backImg, tierAlpha(backLayerMask), 0, {})
+  else push('後ろ髪', 'hairBack', 'head', backImg, tierAlpha(backLayerMask), -0.3, {
     physics: {
       chains: [
         { root: { x: faceCx - faceW * 0.4, y: eyeLine }, length: hairLen, anchorX: bc.lx },
@@ -1006,7 +1010,29 @@ export async function buildModel(input: BuildInput, progress: Progress = () => {
   })
   eyeRegions.forEach((reg, i) => {
     const side = i === 0 ? 'L' : 'R'
-    const g = emptyV ? splitIris(C, emptyV, reg, w, h) : null
+    // dot eyes (a mascot's solid dark ovals) have no white to look around in: an "empty eye" drawn for them is a new,
+    // different eye. They stay whole (they still blink).
+    let dots = false
+    {
+      const bb = bbox(reg, w, h)
+      if (bb) {
+        let x0 = w, y0 = h, x1 = -1, y1 = -1, dk = 0
+        for (let y = bb.y; y < bb.y + bb.h; y++)
+          for (let x = bb.x; x < bb.x + bb.w; x++) {
+            const i = y * w + x
+            if (!reg[i] || lumaAt(O, i) >= 80) continue
+            dk++
+            if (x < x0) x0 = x
+            if (x > x1) x1 = x
+            if (y < y0) y0 = y
+            if (y > y1) y1 = y
+          }
+        const boxA = x1 >= x0 ? (x1 - x0 + 1) * (y1 - y0 + 1) : 0
+        dots = boxA > 30 && dk / boxA > 0.6
+      }
+    }
+    if (dots) notes.push('dot-eyes:' + side)
+    const g = emptyV && !dots ? splitIris(C, emptyV, reg, w, h) : null
     if (g) {
       // eye socket with an empty white, the white as a stencil mask, the iris on top clipped to it
       push(side === 'L' ? '目（左）' : '目（右）', 'eye', 'head', g.socket, overlayAlpha(reg), 0.28, { side })
@@ -1014,7 +1040,7 @@ export async function buildModel(input: BuildInput, progress: Progress = () => {
       push(side === 'L' ? '瞳（左）' : '瞳（右）', 'iris', 'head', g.irisImg, smoothAlpha(g.iris, w, h, 0.8, 2), 0.28, { side })
       return
     }
-    if (emptyV) notes.push('iris-split-failed:' + side)
+    if (emptyV && !dots) notes.push('iris-split-failed:' + side)
     push(side === 'L' ? '目（左）' : '目（右）', 'eye', 'head', C, overlayAlpha(reg), 0.28, { side })
   })
   if (mouthRegion) {

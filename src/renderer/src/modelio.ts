@@ -131,7 +131,7 @@ async function psdBuffer(model: MbModel) {
   const roleName: Record<string, string> = {
     body: 'body', hairBack: 'hair_back', face: 'face', eye: 'eye', eyeClosed: 'eye_closed', eyeMask: 'eye_white_mask', iris: 'iris', mouth: 'mouth',
     mouthHalf: 'mouth_half', mouthOpen: 'mouth_open', expression: 'expression', hairFront: 'hair_front', extra: 'extra',
-    legs: 'legs', arm: 'arm', hairAcc: 'hair_accessory'
+    legs: 'legs', arm: 'arm', hairAcc: 'hair_accessory', wing: 'wing', tail: 'tail'
   }
   const children = []
   for (const l of model.layers) {

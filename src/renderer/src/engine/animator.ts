@@ -27,6 +27,8 @@ export interface Pose {
   arms?: [number, number]
   /** Extra forearm turn about the elbow (rigid arm pieces), same order and sign as `arms`. */
   arms2?: [number, number]
+  /** Per wing / tail layer: turn about its root, radians. */
+  swings?: Record<string, number>
 }
 
 interface Spring2 {
@@ -138,6 +140,32 @@ export class Animator {
     }
     pose.arms = res
     pose.arms2 = [a.f[0] * amt, a.f[1] * amt]
+  }
+
+  // wings flap gently (more while in the air), tails sway and lag behind the body's sideways motion
+  private swingS = { v: 0, a: 0, prevX: 0 }
+  private stepSwings(dt: number, pose: Pose) {
+    const ls = this.model.layers.filter((l) => l.swing)
+    if (!ls.length || dt <= 0) return
+    const t = this.time
+    const air = pose.lift > 1 ? 1 : 0
+    const S = this.swingS
+    const vx = (pose.bodyX - S.prevX) / dt
+    S.prevX = pose.bodyX
+    const k = (2 * Math.PI * 0.9) ** 2
+    S.v += (-k * S.a - 2 * 0.3 * Math.sqrt(k) * S.v - clamp(vx, -400, 400) * 0.02) * dt
+    S.a = clamp(S.a + S.v * dt, -0.4, 0.4)
+    const out: Record<string, number> = {}
+    for (const l of ls) {
+      if (l.swing!.kind === 'wing') {
+        const f = air ? 3.2 : 0.55
+        const amp = air ? 0.22 : 0.05
+        const flap = amp * (0.5 + 0.5 * Math.sin(t * 2 * Math.PI * f))
+        // opening = the tip goes up and out: the left wing turns clockwise, the right one counter-clockwise
+        out[l.id] = (l.side === 'R' ? -1 : 1) * flap - pose.bodyRoll * 0.3
+      } else out[l.id] = 0.1 * Math.sin(t * 2 * Math.PI * 0.35) + 0.04 * Math.sin(t * 2 * Math.PI * 0.9 + 1) + S.a - pose.bodyRoll * 0.5
+    }
+    pose.swings = out
   }
 
   setModel(model: MbModel) {
@@ -451,6 +479,7 @@ export class Animator {
     this.stepHair(dt, pose)
     this.stepLocks(dt, pose)
     this.stepArms(dt, pose)
+    this.stepSwings(dt, pose)
     return pose
   }
 

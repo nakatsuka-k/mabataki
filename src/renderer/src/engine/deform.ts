@@ -423,6 +423,17 @@ export function deformLayer(model: MbModel, layer: MbLayer, mesh: Mesh, pose: Po
     armA = pose.arms?.[layer.side === 'R' ? 1 : 0] ?? 0
     armL = Math.max(20, Math.hypot(arm.hand.x - arm.shoulder.x, arm.hand.y - arm.shoulder.y))
   }
+  // a wing or a tail: one rigid turn about its root, then the body's motion
+  if (layer.swing) {
+    const a = pose.swings?.[layer.id] ?? 0
+    for (let i = 0; i < n; i++) {
+      const q = a ? rot({ x: rest[i * 2], y: rest[i * 2 + 1] }, layer.swing.root, a) : { x: rest[i * 2], y: rest[i * 2 + 1] }
+      const p = transformPoint(model, layer.group, layer.depth, q.x, q.y, pose)
+      out[i * 2] = p.x
+      out[i * 2 + 1] = p.y
+    }
+    return
+  }
   // rigid arm pieces: the forearm turns about the elbow, then the whole arm about the shoulder; no bending
   if (arm && model.rig.rigid) {
     const side = layer.side === 'R' ? 1 : 0

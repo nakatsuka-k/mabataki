@@ -58,6 +58,8 @@ export interface PartsInput extends Omit<BuildInput, 'original'> {
   lowerBody?: Img
   /** The neck alone (the upper body is often drawn without it). */
   neck?: Img
+  /** Wings and tail alone (empty when the character has none). */
+  wingsTail?: Img
   armL?: Img
   armR?: Img
   /** Part map of the illustration itself: drawn hair is kept inside the hair it shows (image models invent strands). */
@@ -113,7 +115,8 @@ function fitSimilarity(P: Mask, allow: Mask, cover: Mask, w: number, h: number, 
     return xi < 0 || yi < 0 || xi >= sw || yi >= sh ? 0 : F[yi * sw + xi]
   }
   const score = ([sc, tx, ty]: number[], precOnly = false) => {
-    if (sc < 0.4 || sc > 1.6) return -1
+    // (image models zoom a part drawn alone to fill the canvas: on a small figure that is 3x or more)
+    if (sc < 0.22 || sc > 1.6) return -1
     let pa = 0
     let pc = 0
     const m = pts.length / 2
@@ -148,7 +151,7 @@ function fitSimilarity(P: Mask, allow: Mask, cover: Mask, w: number, h: number, 
   const pb = bb(pd, sw, sh)
   const cb = bb(C, sw, sh)
   const starts: number[][] = [[1, 0, 0]]
-  for (const sc of [0.5, 0.6, 0.7, 0.8, 0.9, 1.1, 1.25]) {
+  for (const sc of [0.25, 0.32, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.1, 1.25]) {
     const pcx = (pb.x0 + pb.x1) / 2
     const ccx = (cb.x0 + cb.x1) / 2
     starts.push([sc, ccx - pcx * sc, cb.y0 - pb.y0 * sc])
@@ -270,7 +273,26 @@ function registerPart(
   let keyed = keyOut(resizeImg(part, original.w, original.h), key)
   if (ghosts) dropGhosts(keyed)
   if (where) {
-    const fit = fitSimilarity(alphaMask(keyed), where.allow, where.cover, original.w, original.h, notes)
+    // a drawing that already sits on the illustration (same colours where the part shows) is only checked, never
+    // refitted: one that carries extra things (the whole outfit drawn with the hair) would otherwise be shrunk
+    // until it "fits", and come out in the wrong place
+    let inPlace = false
+    {
+      let k = 0
+      let a = 0
+      const n = original.w * original.h
+      for (let i = 0; i < n; i += 3) {
+        if (!where.cover[i]) continue
+        a++
+        const j = i * 4
+        if (keyed.data[j + 3] < 128) continue
+        const d = Math.abs(keyed.data[j] - original.data[j]) + Math.abs(keyed.data[j + 1] - original.data[j + 1]) + Math.abs(keyed.data[j + 2] - original.data[j + 2])
+        if (d < 70) k++
+      }
+      inPlace = a > 100 && k / a > 0.7
+    }
+    const fit = inPlace ? { ...fitSimilarity(alphaMask(keyed), where.allow, where.cover, original.w, original.h, notes), s: 1, tx: 0, ty: 0 } : fitSimilarity(alphaMask(keyed), where.allow, where.cover, original.w, original.h, notes)
+    if (inPlace) notes?.push(`inplace:${name}`)
     if (fit.s !== 1) {
       keyed = warpSimilarity(keyed, fit)
       notes?.push(`refit:${name}:${fit.s.toFixed(2)}`)
@@ -445,15 +467,20 @@ function flattenLines(img: Img, region: Mask, w: number, h: number, r = 8, shade
 }
 
 /** Drops whole pieces of a drawing that lie mostly outside `allow` (never cuts through a piece). */
-function dropOutside(img: Img, allow: Mask, minInside = 0.3) {
-  const m = alphaMask(img, 24)
+function dropOutside(img: Img, allow: Mask, minInside = 0.3, openR = 0) {
+  const m0 = alphaMask(img, 24)
+  // with openR, pieces joined to the part by a thin neck count on their own (a stray little copy of the head drawn
+  // on top of the hair); the neck itself goes with them when it lies outside
+  const m = openR ? and(dilate(erode(m0, img.w, img.h, openR), img.w, img.h, openR + 1), m0) : m0
   const cc = components(m, img.w, img.h)
   const inside = new Float64Array(cc.comps.length + 2)
   for (let i = 0; i < m.length; i++) if (m[i] && allow[i]) inside[cc.labels[i]]++
   const drop = new Set(cc.comps.filter((c) => inside[c.label] < c.area * minInside).map((c) => c.label))
-  if (!drop.size) return 0
   let k = 0
-  for (let i = 0; i < m.length; i++) if (m[i] && drop.has(cc.labels[i])) (img.data[i * 4 + 3] = 0), k++
+  for (let i = 0; i < m.length; i++) {
+    if (!m0[i]) continue
+    if ((m[i] && drop.has(cc.labels[i])) || (!m[i] && !allow[i])) (img.data[i * 4 + 3] = 0), k++
+  }
   return k
 }
 
@@ -716,7 +743,7 @@ function composite(w: number, h: number, layers: BuiltLayer[]): Img {
       for (let x = 0; x < l.img.w; x++) if (x + rx < w && y + ry < h) white[(y + ry) * w + x + rx] = Math.max(white[(y + ry) * w + x + rx], l.img.data[(y * l.img.w + x) * 4 + 3])
   }
   for (const l of layers) {
-    if (l.meta.role !== 'body' && l.meta.role !== 'legs' && l.meta.role !== 'arm' && l.meta.role !== 'hairBack' && l.meta.role !== 'hairFront' && l.meta.role !== 'face' && l.meta.role !== 'eye' && l.meta.role !== 'iris' && l.meta.role !== 'mouth' && l.meta.role !== 'hairAcc') continue
+    if (l.meta.role !== 'body' && l.meta.role !== 'legs' && l.meta.role !== 'arm' && l.meta.role !== 'wing' && l.meta.role !== 'tail' && l.meta.role !== 'hairBack' && l.meta.role !== 'hairFront' && l.meta.role !== 'face' && l.meta.role !== 'eye' && l.meta.role !== 'iris' && l.meta.role !== 'mouth' && l.meta.role !== 'hairAcc') continue
     const { x: rx, y: ry } = l.meta.rect
     const s = l.img
     for (let y = 0; y < s.h; y++)
@@ -863,7 +890,19 @@ export async function buildFromParts(input: PartsInput, progress: Progress = () 
     // the whole front hair in one drawing: what the pieces are checked against, and the fallback (still uncut)
     if (input.hairFront) {
       F = registerPart(O, input.hairFront, input.key, refO, hairWhere(false), notes, 'front', true)
-      if (inHair) dropOutside(F, inHair, 0.5)
+      if (inHair) {
+        // drawn with much more than the hair (the outfit too) but in place: as a last resort only its hair is kept,
+        // rather than losing all of it
+        const fm = alphaMask(F, 128)
+        let k = 0
+        let a = 0
+        for (let i = 0; i < n; i++) if (fm[i]) (a++, inHair[i] && k++)
+        if (a && k / a < 0.5) {
+          const soft = smoothAlpha(inHair, w, h, 1.2, 1.6)
+          for (let i = 0; i < n; i++) F.data[i * 4 + 3] = Math.round(F.data[i * 4 + 3] * soft[i])
+          notes.push('front-trim-early')
+        } else dropOutside(F, inHair, 0.5, Math.max(3, Math.round(w * 0.006)))
+      }
       toneHair(F, 'front', notes)
     }
     const bangs = reg(input.hairBangs, 'bangs')
@@ -1040,6 +1079,15 @@ export async function buildFromParts(input: PartsInput, progress: Progress = () 
       img.data[j + 1] = lg / ln
       img.data[j + 2] = lb / ln
     }
+  }
+  // front hair sticking out past the illustration's silhouette (where it shows only background) was invented by the
+  // image model (a little copy of the head on top, a strand in the air): that much goes, with an outline at the cut
+  if (complete && fgO) {
+    const lim = dilate(fgO, w, h, Math.max(5, Math.round(w * 0.007)))
+    const imgs = new Set<Img>()
+    if (front) imgs.add(front)
+    for (const l of locksDrawn ?? []) imgs.add(l.img)
+    for (const im of imgs) clip(im, lim)
   }
   // a whole drawing is used whole when it lies where the illustration has it (share inside >= 0.93); one that does
   // not (invented long hair, hair over the face) is drawn again by the app, and only as a last resort trimmed
@@ -1885,6 +1933,38 @@ export async function buildFromParts(input: PartsInput, progress: Progress = () 
     }
   }
   const out: BuiltLayer[] = []
+  // ---- wings and tail: rigid pieces behind everything, turning about where they grow from the body ----
+  if (input.wingsTail && fgO) {
+    const WT = registerPart(O, input.wingsTail, input.key, refO, undefined, notes, 'wings', true)
+    dropStrayLines(WT)
+    dropOutside(WT, dilate(fgO, w, h, Math.max(6, Math.round(w * 0.012))), 0.5)
+    const m = alphaMask(WT, 128)
+    const cc = components(m, w, h)
+    const bodyM = and(Nm, belowChin)
+    const bbBody = bbox(bodyM, w, h)
+    const pieces = cc.comps.filter((c) => c.area > n * 0.003)
+    // a drawing that is mostly the character again is not wings
+    const wtA = pieces.reduce((a, c) => a + c.area, 0)
+    if (bbBody && pieces.length && pieces.length <= 4 && wtA < count(Nm) * 0.5) {
+      const mid = rig.hip.x
+      let k = 0
+      for (const c of pieces) {
+        const img = makeImg(w, h)
+        const pm = new Uint8Array(n)
+        for (let i = 0; i < n; i++) if (cc.labels[i] === c.label) (img.data.set(WT.data.subarray(i * 4, i * 4 + 4), i * 4), (pm[i] = 1))
+        // the root: the part of the piece nearest the body's middle (where it grows from)
+        const near = and(pm, dilate(bodyM, w, h, 4))
+        const nb = bbox(count(near) > 20 ? near : pm, w, h)!
+        const root = { x: Math.round(nb.x + nb.w / 2), y: Math.round(nb.y + nb.h / 2) }
+        // below the waist and narrow = tail; beside the upper body = wing
+        const tail = c.cy > chinY + lowerH * (sd ? 1 : 2.4) && c.y1 - c.y0 > (c.x1 - c.x0) * 0.8
+        const side: 'L' | 'R' = c.cx < mid ? 'L' : 'R'
+        const l = make(tail ? 'しっぽ' : side === 'L' ? '翼（左）' : '翼（右）', tail ? 'tail' : 'wing', img, -0.1, { side: tail ? undefined : side, group: 'body', swing: { root, kind: tail ? 'tail' : 'wing' } })
+        if (l) (out.push(l), k++)
+      }
+      if (k) notes.push(`wings:${k}`)
+    }
+  }
   let hairBottom = chinY
   if (back) {
     const m = alphaMask(back)
