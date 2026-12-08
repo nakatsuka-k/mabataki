@@ -15,6 +15,11 @@ export function partPrompt(spec: string, key: KeyColour): string {
     p +=
       ' The last image is the same picture with the part to keep marked: it is shown in colour inside a red outline, and ' +
       'everything greyed out is NOT part of it. Keep exactly that part (completed where something covered it), nothing else.'
+  if (o.has('ref'))
+    p +=
+      ' The last image shows the hair that is visible in the picture, on its own: where the back hair shows, it keeps ' +
+      'exactly that outline, length and width. Draw it complete behind the head, the neck and the body (hidden there ' +
+      'in the picture) as one continuous surface of hair, but never longer or wider than in that image.'
   const len = o.get('len')
   if (len) {
     const L: Record<string, string> = {
@@ -71,6 +76,18 @@ function partPromptBase(part: string, key: KeyColour): string {
         'behind): the back hair is only as long and as wide as the hair in image 1. Short hair stays short; never extend the hair past ' +
         'the outline it has in image 1. The finished image shows hair and the background only: no skin, no face, no clothes, no ' +
         `outline of the body. ${rules}`
+      )
+    case 'hairBackKeep':
+      // the back hair asked as an edit (keep it, paint the rest): it stays in place and as long as it is, and the
+      // part hidden behind the head, neck and body is continued underneath
+      return (
+        'Edit this exact image: keep ONLY the back hair: the hair behind the head and the long hair that falls behind the ' +
+        `neck, shoulders and body, exactly as it is (same length, same outline, same colour). Paint ${bg} over: the face, ` +
+        'skin, ears, the bangs over the forehead, the locks that hang in front of the face, shoulders or chest, ribbons, ' +
+        'clips and hats, the neck, body, clothes, arms, legs and the background. Where the head, the neck, the body, the arms ' +
+        'or the front locks covered the back hair, continue the back hair underneath as one continuous surface of hair (so ' +
+        'it is complete behind the head and behind the body), ending where it ends in the picture. Never make it longer or ' +
+        'wider than the hair that shows. Do not move or resize anything.'
       )
     case 'hairFrontKeep':
       // the front hair is the topmost hair and almost all of it shows in the illustration: asked as an edit (keep it,

@@ -275,23 +275,34 @@ export async function runPipeline(file: Blob, opts: RunOptions, cb: RunCallbacks
     const c = (counters[j.id] ??= { done: 0, total: 0 })
     c.total++
   }
+  // the back hair is asked with the illustration's hair length (image models like to make it long): it waits for the
+  // illustration's part map, which goes first
+  imageJobs.sort((a, b) => (a.kind === 'partmapOrig' ? -1 : b.kind === 'partmapOrig' ? 1 : 0))
+  let pmReady: (b: Blob | null) => void = () => {}
+  const pmBlob = new Promise<Blob | null>((r) => (pmReady = r))
+  if (!imageJobs.some((j) => j.kind === 'partmapOrig')) pmReady(null)
   const queue = [...imageJobs]
   const worker = async () => {
     while (queue.length) {
       const job = queue.shift()!
+      if (job.kind === 'part:hairBack') {
+        const len = await hairLength(await pmBlob)
+        if (len) job.kind = `part:hairBack?len=${len}`
+      }
       const c = counters[job.id]!
       if (c.done === 0) cb.step(job.id, 'running', c.total > 1 ? `0/${c.total}` : job.id === 'expressions' ? job.expr : undefined)
       try {
         const r = await withRetry(() => mb.ai.edit(job.src, 'image/png', job.kind === 'partmapOrig' ? 'partmap' : job.kind === 'part:hairFrontAlt' ? 'part:hairFrontKeep' : job.kind, job.expr, prep.aspect, job.extra))
         const blob = b64ToBlob(r.data, r.mime)
         if (job.id === 'expressions') exprBlobs.push({ name: job.expr!, blob })
-        else if (job.kind.startsWith('part:')) parts[job.kind.slice(5)] = blob
-        else if (job.kind === 'partmapOrig') parts.partmapOrig = blob
+        else if (job.kind.startsWith('part:')) parts[job.kind.slice(5).split('?')[0]] = blob
+        else if (job.kind === 'partmapOrig') (parts.partmapOrig = blob), pmReady(blob)
         else variants[job.kind] = blob
         c.done++
         cb.step(job.id, c.done === c.total ? 'done' : 'running', c.total > 1 ? `${c.done}/${c.total}` : undefined)
-        cb.preview?.(job.kind.startsWith('part:') ? job.kind.slice(5) : job.kind, URL.createObjectURL(blob))
+        cb.preview?.(job.kind.startsWith('part:') ? job.kind.slice(5).split('?')[0] : job.kind, URL.createObjectURL(blob))
       } catch (e) {
+        if (job.kind === 'partmapOrig') pmReady(null)
         cb.step(job.id, 'error', (e as Error).message)
       }
     }
@@ -479,6 +490,32 @@ export const frontPick = (notes: string[]) => notes.find((x) => x.startsWith('pi
 
 export const partQuality = (notes: string[]) =>
   Object.fromEntries(notes.filter((x) => x.startsWith('q:')).map((x) => [x.split(':')[1], Number(x.split(':')[2])]))
+
+/** How far the illustration's hair reaches, read off its part map (hair magenta, face green). */
+async function hairLength(pm: Blob | null) {
+  if (!pm) return null
+  const bmp = await createImageBitmap(pm)
+  const w = 180
+  const h = Math.round((bmp.height / bmp.width) * w)
+  const c = new OffscreenCanvas(w, h)
+  const x = c.getContext('2d', { willReadFrequently: true })!
+  x.drawImage(bmp, 0, 0, w, h)
+  bmp.close()
+  const d = x.getImageData(0, 0, w, h).data
+  let fTop = h
+  let fBot = -1
+  let hBot = -1
+  for (let i = 0; i < w * h; i++) {
+    const [r, g, b] = [d[i * 4], d[i * 4 + 1], d[i * 4 + 2]]
+    const y = (i / w) | 0
+    if (g > 180 && r < 90 && b < 90) (fTop = Math.min(fTop, y)), (fBot = Math.max(fBot, y))
+    if (r > 180 && b > 180 && g < 90) hBot = Math.max(hBot, y)
+  }
+  if (fBot < 0 || hBot < 0) return null
+  const lowerH = (fBot - fTop) * 0.45
+  const r = (hBot - fBot) / Math.max(1, lowerH)
+  return r < 0.5 ? 'jaw' : r < 1.6 ? 'neck' : r < 3.5 ? 'chest' : r < 6 ? 'waist' : 'long'
+}
 
 /** The picture with one region marked for the image model: in colour inside a red outline, the rest greyed out. */
 async function guideImage(base: Blob, mask: Blob) {

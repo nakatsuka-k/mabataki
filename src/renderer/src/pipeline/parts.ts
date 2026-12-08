@@ -1046,7 +1046,34 @@ export async function buildFromParts(input: PartsInput, progress: Progress = () 
       const okZ = dilate(hairO, w, h, pad)
       let extra = 0
       for (let i = 0; i < n; i++) if (bm[i] && !okZ[i] && !hid[i] && !fm[i]) extra++
-      const q = 1 - extra / Math.max(1, count(hairO))
+      let q = 1 - extra / Math.max(1, count(hairO))
+      // long hair goes on behind the body: between the hair showing left and right of it, down to where it ends,
+      // the back hair must be drawn (hidden at rest, it shows when the body or the locks move)
+      {
+        const vis = sub(hairO, front ? dilate(alphaMask(front, 128), w, h, 3) : new Uint8Array(n))
+        const vb = bbox(vis, w, h)
+        if (vb && vb.y + vb.h > chinY + lowerH * 2) {
+          let need = 0
+          let have = 0
+          for (let y = Math.round(chinY + lowerH * 0.5); y < vb.y + vb.h - lowerH * 0.5; y++) {
+            let xl = -1
+            let xr = -1
+            for (let x = 0; x < w; x++) if (vis[y * w + x]) (xl < 0 && (xl = x), (xr = x))
+            if (xl < 0) continue
+            for (let x = xl; x <= xr; x++) {
+              const i = y * w + x
+              if (!hid[i]) continue
+              need++
+              if (bm[i]) have++
+            }
+          }
+          if (need > n * 0.01) {
+            const c = have / need
+            notes.push(`back-behind:${c.toFixed(2)}`)
+            if (c < 0.8) q = Math.min(q, 0.5)
+          }
+        }
+      }
       notes.push(`qw:back:${q.toFixed(2)}`)
       backBad = q < 0.95
     }
@@ -1064,8 +1091,15 @@ export async function buildFromParts(input: PartsInput, progress: Progress = () 
         clip(front, hairZone)
         if (locksDrawn) for (const l of locksDrawn) clip(l.img, hairZone)
       }
+      // a whole drawing that is too big loses only what shows past the illustration's hair: behind the head, the body
+      // and the front hair it stays complete (no holes, nothing cut off behind the body)
+      if (back && complete && backBad) {
+        const keep = or(or(dilate(hairO, w, h, Math.max(6, Math.round(w * 0.012))), erode(Nm, w, h, 2)), front ? dilate(alphaMask(front, 128), w, h, 2) : new Uint8Array(n))
+        clip(back, keep)
+        dropOutside(back, keep, 0.5)
+      }
       // back hair may also sit behind the character (that is where it is drawn in), never out in the open
-      if (back && (!complete || backBad)) {
+      if (back && !complete) {
         // the back hair is drawn a little wider than the illustration's hair; where it is the outermost hair its
         // outline must be the illustration's, or a second contour shows around the character
         const z = dilate(hairO, w, h, 2)
@@ -2122,9 +2156,22 @@ export async function buildFromParts(input: PartsInput, progress: Progress = () 
       if (count(m) > n * 0.004) guides[`arm${sd}`] = m
     }
   }
-  // how long the hair of the illustration is, told to the image model when the back hair is drawn again
+  // the back hair, when it failed: where it shows in the illustration (its hair outside the front hair)
+  // (little of it showing = short back hair: then it is the back of the head, above the chin)
+  const visBack = (() => {
+    if (!hairO) return null
+    const vis = sub(hairO, front ? dilate(alphaMask(front, 128), w, h, 3) : new Uint8Array(n))
+    if (count(vis) > n * 0.003) return vis
+    const head = new Uint8Array(n)
+    for (let i = 0; i < Math.min(n, Math.round(chinY) * w); i++) head[i] = hairO[i]
+    return head
+  })()
+  // (a marked picture did not help for the back hair: image models then return the marked picture itself)
+  void backBad
+  // how long the hair of the illustration is (the hair showing outside the front locks), told to the image model
+  // when the back hair is drawn again
   if (hairO) {
-    const bb = bbox(hairO, w, h)
+    const bb = bbox(visBack ?? hairO, w, h)
     if (bb) {
       const r = (bb.y + bb.h - chinY) / lowerH
       notes.push(`hint:back:${r < 0.5 ? 'jaw' : r < 1.6 ? 'neck' : r < 3.5 ? 'chest' : r < 6 ? 'waist' : 'long'}`)
