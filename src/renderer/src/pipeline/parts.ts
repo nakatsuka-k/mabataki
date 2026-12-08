@@ -802,6 +802,24 @@ export async function buildFromParts(input: PartsInput, progress: Progress = () 
   const chinY = eyeLine + lowerH
 
   const Nm = alphaMask(N, 64)
+  // super-deformed (chibi) figures: the whole figure shows (feet inside the frame) and the head is a third or more of
+  // its height. Lengths measured in face sizes then mean something else (short arms, waist just below the chin).
+  const figTop = (() => {
+    const bb = bbox(hairO ? or(hairO, Nm) : Nm, w, h)
+    return bb ? bb.y : 0
+  })()
+  const figBot = (() => {
+    const bb = bbox(Nm, w, h)
+    return bb ? bb.y + bb.h : h
+  })()
+  const sd = figBot < h * 0.985 && (chinY - figTop) / Math.max(1, figBot - figTop) > 0.3
+  if (sd) {
+    notes.push('sd')
+    // a bouncier, rounder feel suits a chibi
+    rig.bounce.height = Math.max(rig.bounce.height, 1.25)
+    rig.bounce.squash = Math.max(rig.bounce.squash, 1.3)
+    rig.body.sway = Math.min(rig.body.sway, 0.8)
+  }
   const belowChin = new Uint8Array(n)
   for (let i = Math.max(0, Math.round(chinY + lowerH * 0.2)) * w; i < n; i++) belowChin[i] = Nm[i]
   const B = input.body ? registerPart(O, input.body, input.key, refN, { allow: dilate(Nm, w, h, 3), cover: belowChin }, notes, 'body') : null
@@ -1355,7 +1373,7 @@ export async function buildFromParts(input: PartsInput, progress: Progress = () 
       // a real arm hangs from a shoulder on its own side and is narrow (not the whole body drawn again)
       const bbB = bbox(alphaMask(B, 128), w, h)
       const shapeOk =
-        !!bb && !!bbB && bb.y <= chinY + lowerH * 1.6 && bb.h >= lowerH * 1.8 &&
+        !!bb && !!bbB && bb.y <= chinY + lowerH * (sd ? 0.8 : 1.6) && bb.h >= lowerH * (sd ? 0.7 : 1.8) &&
         (sd === 'L' ? bb.x + bb.w / 2 <= faceCx - faceW * 0.45 : bb.x + bb.w / 2 >= faceCx + faceW * 0.45) &&
         count(am) <= count(alphaMask(B, 128)) * 0.22 && bb.w <= bbB.w * 0.5
       // not an arm (the whole body drawn again): drawn once more by the app
@@ -1587,8 +1605,9 @@ export async function buildFromParts(input: PartsInput, progress: Progress = () 
       let waist = Math.round(chinY + lowerH * 2.7)
       // the narrowest row of the torso (without arms) between chest and hips (a minimum at the very top of the range
       // is the armpit, not the waist)
-      const y0 = Math.round(chinY + lowerH * 2.2)
-      const y1 = Math.min(Math.round(chinY + lowerH * 4.5), bottom - Math.round(lowerH))
+      const y0 = sd ? Math.round(chinY + (bottom - chinY) * 0.25) : Math.round(chinY + lowerH * 2.2)
+      const y1 = sd ? Math.round(chinY + (bottom - chinY) * 0.6) : Math.min(Math.round(chinY + lowerH * 4.5), bottom - Math.round(lowerH))
+      if (sd) waist = Math.round(chinY + (bottom - chinY) * 0.4)
       if (armLayers.length && y1 > y0 + 10) {
         const wid: number[] = []
         for (let y = y0; y <= y1; y++) {
@@ -2171,10 +2190,16 @@ export async function buildFromParts(input: PartsInput, progress: Progress = () 
   // how long the hair of the illustration is (the hair showing outside the front locks), told to the image model
   // when the back hair is drawn again
   if (hairO) {
-    const bb = bbox(visBack ?? hairO, w, h)
+    // (the whole hair of the illustration: long locks drawn with the front hair usually have long back hair behind them)
+    const bb = bbox(hairO, w, h)
     if (bb) {
       const r = (bb.y + bb.h - chinY) / lowerH
-      notes.push(`hint:back:${r < 0.5 ? 'jaw' : r < 1.6 ? 'neck' : r < 3.5 ? 'chest' : r < 6 ? 'waist' : 'long'}`)
+      // on a chibi the body is short: measured against the figure below the chin instead
+      const f = (bb.y + bb.h - chinY) / Math.max(1, figBot - chinY)
+      const len = sd
+        ? f < 0.05 ? 'jaw' : f < 0.18 ? 'neck' : f < 0.4 ? 'chest' : f < 0.65 ? 'waist' : 'long'
+        : r < 0.5 ? 'jaw' : r < 1.6 ? 'neck' : r < 3.5 ? 'chest' : r < 6 ? 'waist' : 'long'
+      notes.push(`hint:back:${len}`)
     }
   }
   progress('done', 1)

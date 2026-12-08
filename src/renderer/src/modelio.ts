@@ -76,15 +76,68 @@ export async function importMbtk(bytes: Uint8Array) {
 }
 
 /** Layered PSD (base layers only) for Live2D Cubism / Photoshop users. */
-export async function exportPsd(model: MbModel) {
+/**
+ * Reads back a PSD written by exportPsd after it was touched up in Photoshop / CLIP STUDIO (the hybrid way: AI split,
+ * then a person fixes details): layers are matched by name and their pictures and positions replaced. Returns the
+ * names of the layers that were replaced.
+ */
+export async function importPsd(buf: ArrayBuffer) {
+  const { readPsd } = await import('ag-psd')
+  const psd = readPsd(buf)
+  const flat: { name: string; left: number; top: number; canvas: HTMLCanvasElement }[] = []
+  const walk = (ls: typeof psd.children) => {
+    for (const l of ls ?? []) {
+      if (l.children) walk(l.children)
+      else if (l.canvas && l.name) flat.push({ name: l.name, left: l.left ?? 0, top: l.top ?? 0, canvas: l.canvas as HTMLCanvasElement })
+    }
+  }
+  walk(psd.children)
+  const st = useApp.getState()
+  const model = st.model
+  if (!model) return []
+  const done: string[] = []
+  const pending: Record<string, Blob> = { ...st.pending }
+  const urls: Record<string, { key: string; url: string; rect: { x: number; y: number; w: number; h: number } }> = {}
+  for (const l of model.layers) {
+    // "名前 (role_side)" as written, or just the layer's name
+    const hit = flat.find((f) => f.name.startsWith(`${l.name} (`) || f.name === l.name)
+    if (!hit || !hit.canvas.width || !hit.canvas.height) continue
+    const blob: Blob = await new Promise((r) => hit.canvas.toBlob((b) => r(b!), 'image/png'))
+    const key = `${l.id}-psd-${Date.now().toString(36)}`
+    pending[`images/${key}.png`] = blob
+    urls[l.id] = { key, url: URL.createObjectURL(blob), rect: { x: hit.left, y: hit.top, w: hit.canvas.width, h: hit.canvas.height } }
+    done.push(l.name)
+  }
+  if (!done.length) return done
+  st.set({ pending })
+  st.patchModel(
+    (m) => {
+      for (const l of m.layers) {
+        const u = urls[l.id]
+        if (!u) continue
+        m.images[u.key] = u.url
+        l.image = u.key
+        l.rect = u.rect
+      }
+      return m
+    },
+    { structural: true }
+  )
+  return done
+}
+
+async function psdBuffer(model: MbModel) {
   const { writePsd } = await import('ag-psd')
   const roleName: Record<string, string> = {
     body: 'body', hairBack: 'hair_back', face: 'face', eye: 'eye', eyeClosed: 'eye_closed', eyeMask: 'eye_white_mask', iris: 'iris', mouth: 'mouth',
-    mouthHalf: 'mouth_half', mouthOpen: 'mouth_open', expression: 'expression', hairFront: 'hair_front', extra: 'extra'
+    mouthHalf: 'mouth_half', mouthOpen: 'mouth_open', expression: 'expression', hairFront: 'hair_front', extra: 'extra',
+    legs: 'legs', arm: 'arm', hairAcc: 'hair_accessory'
   }
   const children = []
   for (const l of model.layers) {
     const img = new Image()
+    // the layer pictures come from the app's own server: without this the canvas is "tainted" and cannot be read
+    img.crossOrigin = 'anonymous'
     img.src = model.images[l.image]
     await img.decode()
     const c = document.createElement('canvas')
@@ -100,6 +153,18 @@ export async function exportPsd(model: MbModel) {
     })
   }
   const psd = { width: model.width, height: model.height, children }
-  const buf = writePsd(psd as never)
+  return writePsd(psd as never)
+}
+
+export async function exportPsd(model: MbModel) {
+  const buf = await psdBuffer(model)
   return window.mb.dialog.save(`${model.name}.psd`, new Uint8Array(buf), 'psd')
+}
+
+// handle for scripted checks (round trip of the PSD export and import)
+;(window as unknown as { __mabatakiPsd: unknown }).__mabatakiPsd = {
+  roundTrip: async () => {
+    const m = useApp.getState().model
+    return m ? (await importPsd(await psdBuffer(m))).length + '/' + m.layers.length : 'no model'
+  }
 }

@@ -467,3 +467,8 @@ h1, h2 { text-wrap: balance; }
 .mi { display: grid; gap: 1px; min-width: 0; }
 .mi b { font-size: 12.5px; font-weight: 600; color: var(--fg-0); white-space: nowrap; }
 .mi small { white-space: nowrap; }
+
+.rights { display: flex; align-items: flex-start; gap: 8px; font-size: 12px; color: var(--fg-1); cursor: pointer; }
+.rights input { margin-top: 2px; accent-color: var(--accent); }
+.rights span { display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.rights, .rights span { white-space: normal; }

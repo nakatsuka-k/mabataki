@@ -77,6 +77,8 @@ export default function Create() {
     }
   }, [createFile])
 
+  // the illustration goes to the AI services: only art the user drew or may use (illustrators ask for this)
+  const [rightsOk, setRightsOk] = useState(!!useApp.getState().settings?.rightsOk)
   const hasAnalysisKey = !!keys?.anthropic.set || !!keys?.gemini.set
   const hasImageKey = !!keys?.gemini.set || !!keys?.openai.set
   const imageCalls = useImageAI ? 4 + (parts ? 13 : 0) + (mouthHalf ? 1 : 0) + exprs.length : 0
@@ -218,6 +220,22 @@ export default function Create() {
                     </button>
                   </div>
                 )}
+                {(useAnalysis && hasAnalysisKey) || (useImageAI && hasImageKey) ? (
+                  <label className="rights">
+                    <input
+                      type="checkbox"
+                      checked={rightsOk}
+                      onChange={(e) => {
+                        setRightsOk(e.target.checked)
+                        window.mb.settings.set({ rightsOk: e.target.checked })
+                      }}
+                    />
+                    <span>
+                      自分の絵か、使う許可をもらった絵です
+                      <Hint text="AIを使う時、絵は選んだAIサービス（Anthropic・Google・OpenAI）に送られます。人の絵は、描いた人の許可なく使わないでください" />
+                    </span>
+                  </label>
+                ) : null}
                 <div className="note cost">
                   {imageCalls + (useAnalysis && hasAnalysisKey ? 1 : 0) ? (
                     <>
@@ -269,7 +287,11 @@ export default function Create() {
           </div>
           <footer>
             {!running && (
-              <button className={`btn lg ${!hasImageKey && scene && !failed ? '' : 'primary'}`} onClick={start}>
+              <button
+                className={`btn lg ${!hasImageKey && scene && !failed ? '' : 'primary'}`}
+                disabled={!rightsOk && ((useAnalysis && hasAnalysisKey) || (useImageAI && hasImageKey))}
+                onClick={start}
+              >
                 <Icon name={failed ? 'refresh' : 'spark'} size={16} /> {failed ? 'もう一度' : !hasImageKey && scene ? 'このまま作る（背景ごと）' : 'モデルをつくる'}
               </button>
             )}

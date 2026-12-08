@@ -505,13 +505,22 @@ async function hairLength(pm: Blob | null) {
   let fTop = h
   let fBot = -1
   let hBot = -1
+  let top = h
+  let bot = -1
   for (let i = 0; i < w * h; i++) {
     const [r, g, b] = [d[i * 4], d[i * 4 + 1], d[i * 4 + 2]]
     const y = (i / w) | 0
     if (g > 180 && r < 90 && b < 90) (fTop = Math.min(fTop, y)), (fBot = Math.max(fBot, y))
     if (r > 180 && b > 180 && g < 90) hBot = Math.max(hBot, y)
+    // anything but the grey background is the figure
+    if (!(Math.abs(r - 128) < 30 && Math.abs(g - 128) < 30 && Math.abs(b - 128) < 30)) (top = Math.min(top, y)), (bot = Math.max(bot, y))
   }
   if (fBot < 0 || hBot < 0) return null
+  // a chibi (whole figure in frame, head a third of it or more): measured against the figure below the chin
+  if (bot < h * 0.985 && (fBot - top) / Math.max(1, bot - top) > 0.3) {
+    const f = (hBot - fBot) / Math.max(1, bot - fBot)
+    return f < 0.05 ? 'jaw' : f < 0.18 ? 'neck' : f < 0.4 ? 'chest' : f < 0.65 ? 'waist' : 'long'
+  }
   const lowerH = (fBot - fTop) * 0.45
   const r = (hBot - fBot) / Math.max(1, lowerH)
   return r < 0.5 ? 'jaw' : r < 1.6 ? 'neck' : r < 3.5 ? 'chest' : r < 6 ? 'waist' : 'long'

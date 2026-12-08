@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { MotionName } from '../engine/animator'
-import { exportMbtk, exportPsd, saveModel } from '../modelio'
+import { exportMbtk, exportPsd, importPsd, saveModel } from '../modelio'
 import { setCamera, setMic } from '../live'
 import { player, useApp, type Mode } from '../store'
 import { Icon, Logo, Seg, useDismiss } from '../ui'
@@ -122,6 +122,31 @@ function ExportMenu({ onClose }: { onClose: () => void }) {
         <span className="mi">
           <b>レイヤー分けPSD</b>
           <small>Live2D / Photoshop</small>
+        </span>
+      </button>
+      <button
+        onClick={() => {
+          onClose()
+          const inp = document.createElement('input')
+          inp.type = 'file'
+          inp.accept = '.psd'
+          inp.onchange = async () => {
+            const f = inp.files?.[0]
+            if (!f) return
+            try {
+              const done = await importPsd(await f.arrayBuffer())
+              notify(done.length ? `PSDから ${done.length} 枚のレイヤーを差し替えました` : 'PSDに同じ名前のレイヤーがありませんでした', !done.length)
+            } catch (e) {
+              notify('PSDを読み込めませんでした：' + (e as Error).message, true)
+            }
+          }
+          inp.click()
+        }}
+      >
+        <Icon name="refresh" size={16} />
+        <span className="mi">
+          <b>手直ししたPSDを読み込む</b>
+          <small>同じ名前のレイヤーを差し替え</small>
         </span>
       </button>
       <button

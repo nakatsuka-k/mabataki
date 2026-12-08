@@ -14,6 +14,7 @@ export interface Settings {
   onboarded: boolean
   idleMode?: 'mouse' | 'auto' | 'off'
   frame?: 'full' | 'bust' | 'face'
+  rightsOk?: boolean
   lang?: '' | 'ja' | 'en'
 }
 
@@ -67,7 +68,6 @@ const hist = { id: null as string | null, past: [] as MbModel[], future: [] as M
 
 export const player: { current: Player | null } = { current: null }
 // handle for scripted visual checks (MABATAKI_SHOT) and devtools
-;(window as unknown as { __mabataki: unknown }).__mabataki = { player }
 
 export const useApp = create<State>((set, get) => ({
   view: 'home',
@@ -137,3 +137,5 @@ export const useApp = create<State>((set, get) => ({
     player.current?.refresh(next, true)
   }
 }))
+
+;(window as unknown as { __mabataki: object }).__mabataki = { ...(window as unknown as { __mabataki?: object }).__mabataki, player, useApp }
