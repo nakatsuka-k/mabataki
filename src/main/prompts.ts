@@ -132,6 +132,14 @@ function partPromptBase(part: string, key: KeyColour): string {
         'trousers, legs, shoes) and the background. Where the arms or hands covered the torso, draw the clothes underneath ' +
         'with the same detail; each shoulder ends in a natural rounded line at the sleeve seam. Do not move or restyle anything kept.'
       )
+    case 'neck':
+      // the upper body is often drawn without its neck: the neck as its own small layer (under the head and collar)
+      return (
+        'Edit this exact image: keep ONLY the neck, exactly as it is: the skin of the neck from the collar up to the chin. ' +
+        'Continue it upward under the chin a little, exactly as wide as the visible neck, ending in a rounded top, and ' +
+        `continue it downward a little under the collar. Paint everything else ${bg}: the head, face, ears, the collar, ` +
+        'clothes, arms, hands, legs and the background. Do not move or resize the neck.'
+      )
     case 'lowerBody':
       return (
         'The image is a character with no hair. Keep ONLY the lower body: from the waist down (hips, skirt or trousers, legs, ' +

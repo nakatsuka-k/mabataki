@@ -242,6 +242,7 @@ export async function runPipeline(file: Blob, opts: RunOptions, cb: RunCallbacks
       { id: 'hairParts', kind: 'part:hairBack', expr: prep.key, src: aiB64, extra: [editSrc] },
       { id: 'hairParts', kind: 'part:upperBody', expr: prep.key, src: editSrc },
       { id: 'hairParts', kind: 'part:lowerBody', expr: prep.key, src: editSrc },
+      { id: 'hairParts', kind: 'part:neck', expr: prep.key, src: editSrc },
       { id: 'hairParts', kind: 'part:armL', expr: prep.key, src: editSrc },
       { id: 'hairParts', kind: 'part:armR', expr: prep.key, src: editSrc },
       // the front hair and the body as one piece each: the fallback when the pieces above do not fit together
@@ -320,8 +321,8 @@ export async function runPipeline(file: Blob, opts: RunOptions, cb: RunCallbacks
       }
       return q
     }
-    const NAMES: Record<string, string> = { front: 'hairFront', back: 'hairBack', body: 'body', acc: 'accessories', arms: 'bodyNoArms', bangs: 'hairBangs', sideL: 'hairSideL', sideR: 'hairSideR', upper: 'upperBody', lower: 'lowerBody', armL: 'armL', armR: 'armR' }
-    const label: Record<string, string> = { front: '前髪', back: '後ろ髪', body: '体', acc: '頭の飾り', arms: '腕なしの体', bangs: '前髪', sideL: '左の横髪', sideR: '右の横髪', upper: '上半身', lower: '下半身', armL: '左腕', armR: '右腕' }
+    const NAMES: Record<string, string> = { front: 'hairFront', back: 'hairBack', body: 'body', acc: 'accessories', arms: 'bodyNoArms', bangs: 'hairBangs', sideL: 'hairSideL', sideR: 'hairSideR', upper: 'upperBody', lower: 'lowerBody', neck: 'neck', armL: 'armL', armR: 'armR' }
+    const label: Record<string, string> = { front: '前髪', back: '後ろ髪', body: '体', acc: '頭の飾り', arms: '腕なしの体', bangs: '前髪', sideL: '左の横髪', sideR: '右の横髪', upper: '上半身', lower: '下半身', neck: '首', armL: '左腕', armR: '右腕' }
     // up to two rounds: image models now and then draw a whole different picture for a part
     for (let round = 0; round < 2; round++) {
       const q1 = quality(res.notes)
@@ -467,7 +468,7 @@ export function buildGen(g: Gen, onProgress?: (p: number) => void) {
       expressions: g.expressions,
       analysis: g.analysis,
       parts: B.nohair
-        ? { key: g.key, nohair: B.nohair, hairFront: B.hairFront, hairBack: B.hairBack, body: B.body, bodyNoArms: B.bodyNoArms, hairBangs: B.hairBangs, hairSideL: B.hairSideL, hairSideR: B.hairSideR, upperBody: B.upperBody, lowerBody: B.lowerBody, armL: B.armL, armR: B.armR, partmapOrig: B.partmapOrig, accessories: B.accessories, hairFrontAlt: B.hairFrontAlt }
+        ? { key: g.key, nohair: B.nohair, hairFront: B.hairFront, hairBack: B.hairBack, body: B.body, bodyNoArms: B.bodyNoArms, hairBangs: B.hairBangs, hairSideL: B.hairSideL, hairSideR: B.hairSideR, upperBody: B.upperBody, lowerBody: B.lowerBody, neck: B.neck, armL: B.armL, armR: B.armR, partmapOrig: B.partmapOrig, accessories: B.accessories, hairFrontAlt: B.hairFrontAlt }
         : undefined
     },
     (_s, p) => onProgress?.(p)
@@ -522,7 +523,7 @@ async function guideImage(base: Blob, mask: Blob) {
 export async function drawPart(g: Gen, kind: string, help?: { guide?: Blob; len?: string }) {
   const ai = await blobToB64(g.blobs.ai ?? g.blobs.original)
   const nohair = g.blobs.nohair ? await blobToB64(g.blobs.nohair) : ai
-  const onBody = ['body', 'bodyNoArms', 'upperBody', 'lowerBody', 'armL', 'armR'].includes(kind)
+  const onBody = ['body', 'bodyNoArms', 'upperBody', 'lowerBody', 'neck', 'armL', 'armR'].includes(kind)
   const extra = ['hairFront', 'hairBack'].includes(kind) ? [nohair] : []
   const opt = new URLSearchParams()
   if (help?.guide) {

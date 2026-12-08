@@ -56,6 +56,8 @@ export interface PartsInput extends Omit<BuildInput, 'original'> {
   hairSideR?: Img
   upperBody?: Img
   lowerBody?: Img
+  /** The neck alone (the upper body is often drawn without it). */
+  neck?: Img
   armL?: Img
   armR?: Img
   /** Part map of the illustration itself: drawn hair is kept inside the hair it shows (image models invent strands). */
@@ -871,7 +873,18 @@ export async function buildFromParts(input: PartsInput, progress: Progress = () 
         let a = 0
         for (let i = 0; i < n; i++) if (fm[i]) (a++, um[i] && k++)
         notes.push(`locks-cover:${(a ? k / a : 0).toFixed(2)}`)
-        if (a && k / a < 0.85) locksDrawn = null
+        // thin side locks are fine when, with the back hair under them, the illustration's hair has no hole
+        let holeOk = false
+        if (a && k / a >= 0.6 && hairO && back) {
+          const bm2 = alphaMask(back, 128)
+          const hz = erode(hairO, w, h, 2)
+          let hk = 0
+          let ha = 0
+          for (let i = 0; i < n; i++) if (hz[i]) (ha++, (um[i] || bm2[i]) && hk++)
+          holeOk = ha > 0 && hk / ha >= 0.97
+          notes.push(`locks-hair:${ha ? (hk / ha).toFixed(2) : '-'}`)
+        }
+        if (a && k / a < 0.85 && !holeOk) locksDrawn = null
       }
       if (locksDrawn) notes.push(`locks-drawn:${locksDrawn.length}`)
     }
@@ -1218,6 +1231,7 @@ export async function buildFromParts(input: PartsInput, progress: Progress = () 
    * pieces fit together into the body the illustration shows; otherwise null.
    */
   const armOk = { L: false, R: false }
+  let neckImg: Img | null = null
   let armsInUpper = false
   let Ukept: Img | null = null
   const wholeBody = (): BuiltLayer[] | null => {
@@ -1260,8 +1274,26 @@ export async function buildFromParts(input: PartsInput, progress: Progress = () 
         for (let y = Math.round(chinY - lowerH * 0.1); y < Math.round(chinY + lowerH * 0.35); y++)
           for (let x = nl; x <= nr; x++) if (bm[y * w + x]) (a++, U.data[(y * w + x) * 4 + 3] > 128 && k++)
         if (a && k / a < 0.8) {
-          notes.push(`qw:upper:0`, 'whole-body-skip:neck')
-          return null
+          // a neck drawn on its own fills in (under the head and the collar)
+          const N2 = input.neck ? registerPart(O, input.neck, input.key, refN, undefined, notes, 'neck', true) : null
+          let ok = false
+          if (N2) {
+            dropOutside(N2, dilate(Nm, w, h, 4), 0.5)
+            const nm = alphaMask(N2, 128)
+            let k2 = 0
+            let tot = 0
+            for (let y = Math.round(chinY - lowerH * 0.1); y < Math.round(chinY + lowerH * 0.35); y++)
+              for (let x = nl; x <= nr; x++) if (bm[y * w + x]) (tot++, (nm[y * w + x] || U.data[(y * w + x) * 4 + 3] > 128) && k2++)
+            // and it is a neck: narrow, not a whole body
+            const nb = bbox(nm, w, h)
+            ok = !!nb && tot > 0 && k2 / tot >= 0.85 && nb.w < faceW * 0.9 && nb.y + nb.h < chinY + lowerH * 1.6
+            notes.push(`neck:${tot ? (k2 / tot).toFixed(2) : '-'}`)
+          }
+          if (!ok) {
+            notes.push(`qw:upper:0`, 'qw:neck:0', 'whole-body-skip:neck')
+            return null
+          }
+          neckImg = N2
         }
       }
     }
@@ -1306,7 +1338,7 @@ export async function buildFromParts(input: PartsInput, progress: Progress = () 
       }
     }
     // together they must make the body of the illustration (the regular body drawing): else the pieces are not used
-    const C = overAll(w, h, [Lo, U, ...arms.map((a) => a.img)])
+    const C = overAll(w, h, [Lo, ...(neckImg ? [neckImg] : []), U, ...arms.map((a) => a.img)])
     const cm = and(alphaMask(C, 128), belowChin)
     const bm = and(alphaMask(B, 128), belowChin)
     const bmD = dilate(bm, w, h, 4)
@@ -1347,7 +1379,9 @@ export async function buildFromParts(input: PartsInput, progress: Progress = () 
     const res: BuiltLayer[] = []
     const L1 = make('下半身', 'legs', Lo, 0)
     const L2 = make('上半身', 'body', U, 0)
+    const L0 = neckImg ? make('首', 'body', neckImg, 0) : null
     if (L1) res.push({ ...L1, meta: { ...L1.meta, group: 'legs' } })
+    if (L0) res.push({ ...L0, meta: { ...L0.meta, group: 'body' } })
     if (L2) res.push({ ...L2, meta: { ...L2.meta, group: 'body' } })
     for (const a of arms) {
       const m = alphaMask(a.img, 128)
